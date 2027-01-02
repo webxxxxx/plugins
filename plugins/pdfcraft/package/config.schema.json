@@ -1,0 +1,52 @@
+{
+  "schema": 2,
+  "title": "PdfCraft",
+  "format": "json",
+  "fields": [
+    {
+      "key": "cli_path",
+      "label": "pdfcraft-cli 路径",
+      "type": "string",
+      "description": "留空优先使用包内 payload/bin 的 CLI（构建时按平台从 prebuild 取回并校验 sha256）；也可以填外部 CLI 的绝对路径或 PATH 里的名字。需要 PdfCraft v0.23.2+。显式填写必须是可用的可执行文件，填错不会回落到包内 CLI。"
+    },
+    {
+      "key": "read_roots",
+      "label": "读根目录",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "允许打开的 PDF 所在的有序目录列表；必须是已存在的绝对路径。每一项对应一个 --automation-read-root。留空则用 <插件>/data/read（首次启动时创建）。读根不授予写权限。"
+    },
+    {
+      "key": "write_root",
+      "label": "写根目录",
+      "type": "string",
+      "description": "保存/导出只允许落在这个目录下；必须是已存在的绝对路径。留空则用 <插件>/data/write（首次启动时创建）。写根不授予读权限。"
+    },
+    {
+      "key": "timeout_ms",
+      "label": "调用超时（毫秒）",
+      "type": "integer",
+      "min": 1,
+      "max": 300000,
+      "default": 60000,
+      "description": "单次上游 MCP 调用的上限；call 能力的 timeout_ms 可逐次覆盖。超时不会自动重试。"
+    },
+    {
+      "key": "extra_args",
+      "label": "额外启动参数",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "追加到 `mcp` 会话启动参数之后（`--headless` 只在 CLI 的 `mcp --help` 认它时才由插件传，钉住的 v0.23.2 不认）。不要放 mcp、--headless、--compact、--root 或 --automation-*：这些由插件管理（它们决定会话形态、文件边界与工具面是否缩水），写进去会被拒绝。"
+    },
+    {
+      "key": "env",
+      "label": "子进程环境变量（JSON 对象）",
+      "type": "text",
+      "description": "可选；填 JSON 对象字符串，例如 {\"PDFCRAFT_LOG\":\"info\"}。会追加/覆盖到 pdfcraft-cli 子进程的环境。"
+    }
+  ]
+}

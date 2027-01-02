@@ -1,0 +1,38 @@
+{
+  "cli": [
+    {
+      "name": "pdfcraft-0.23.2-windows-x64-portable.zip",
+      "platforms": [
+        "x86_64-pc-windows-msvc"
+      ],
+      "sha256": "8ff837be2c27953da6e22eea943915e491352eb0c7e70440850d88712ab17f4d",
+      "size": 165738879
+    },
+    {
+      "name": "pdfcraft-cli-0.23.2-linux-x86_64.tar.gz",
+      "platforms": [
+        "x86_64-unknown-linux-gnu"
+      ],
+      "sha256": "39a39bffa0509b3579639c6588024a7bc3b5e749d7701a41ec41ddcc95b7e4d1",
+      "size": 51436314
+    },
+    {
+      "name": "pdfcraft-cli-0.23.2-macos-universal.zip",
+      "platforms": [
+        "x86_64-apple-darwin",
+        "aarch64-apple-darwin"
+      ],
+      "sha256": "f071830bfe1db6511787296131abba08a6ba450a1871da2c10fe7b6377141bf4",
+      "size": 103536584
+    }
+  ],
+  "release_base": "https://github.com/storytold/pdfcraft/releases/download/v0.23.2",
+  "sums_asset": "SHA256SUMS.txt",
+  "sums_sha256": "a70673fb1a9c80f9c2bd1899a860d5d48027043359c7901f7d9e9d34943359ed",
+  "version": "v0.23.2",
+  "web": {
+    "name": "pdfcraft-web-0.23.2.zip",
+    "sha256": "b5e754838b000e4ad1633cfe9f73b268a3a1dc905ffcfbfdbadd530c9358dedb",
+    "size": 49477450
+  }
+}

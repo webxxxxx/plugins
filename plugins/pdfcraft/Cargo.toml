@@ -1,0 +1,21 @@
+[package]
+name = "pdfcraft"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+svcd-plugin = { git = "https://github.com/webxxxxx/plugins", rev = "ab9b07e4efa04ed3ce40acef851b29ef9c9c879d", package = "svcd-plugin" }
+webxui-app-runtime = { git = "https://github.com/webxxxxx/plugins", rev = "ab9b07e4efa04ed3ce40acef851b29ef9c9c879d", package = "webxui-app-runtime" }
+serde_json = "1"
+base64 = "0.22"
+
+[[bin]]
+name = "pdfcraft"
+path = "src/main.rs"
+
+# 测试替身：cargo test 会把它编出来，集成测试把它当 cli_path 指给插件。
+# 打包只取 out/{name} 与 package/，它不会进 .spk。
+[[bin]]
+name = "pdfcraft-fake-cli"
+path = "tests/fixtures/fake_cli.rs"

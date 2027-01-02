@@ -1,0 +1,123 @@
+{
+  "appId": "pdfcraft",
+  "attachments": [
+    {
+      "kind": "app",
+      "name": "pdfcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+      "path": "d:\\svcd\\data\\catalog\\packages\\pdfcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+      "platform": "x86_64-pc-windows-msvc",
+      "sha256": "c07db01874395152376b4f9b7d38cdf205999779486b10f53948e3cc09f9017a",
+      "size": 250439168
+    }
+  ],
+  "completedTicketCount": 7,
+  "completedTickets": [
+    {
+      "effort": "pdfcraft-req-0001",
+      "id": "1",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "PdfCraft",
+      "title": "prebuild.json 钉定上游 v0.23.2 资产摘要 + 七牛镜像工具（qiniu_prebuild.py / prebuild_mirror.py）+ CI workflow"
+    },
+    {
+      "effort": "pdfcraft-req-0001",
+      "id": "2",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "PdfCraft",
+      "title": "prepare_payload.py 取件/校验/摊平 + build.sh 改造（不删 payload/web）+ .gitignore 补全"
+    },
+    {
+      "effort": "pdfcraft-req-0001",
+      "id": "3",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "PdfCraft",
+      "title": "Rust 桥：常驻 MCP 无头会话骨架 + tools/call/batch + 配置与文件边界 + 错误语义/生命周期 + 大结果 blob"
+    },
+    {
+      "effort": "pdfcraft-req-0001",
+      "id": "4",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "PdfCraft",
+      "title": "薄封装清单实测定稿 + state.recent + 能力总数 ≤32 的 drift 断言"
+    },
+    {
+      "effort": "pdfcraft-req-0001",
+      "id": "5",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "PdfCraft",
+      "title": "七牛真实上传 v0.23.2 资产 + 逐对象回读证据 + 版本目录不可变验证"
+    },
+    {
+      "effort": "pdfcraft-req-0001",
+      "id": "6",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "PdfCraft",
+      "title": "四平台 .spk 真装箱（从七牛无凭据取件）+ plugin-tools check + payload 成员/图标/许可核对"
+    },
+    {
+      "effort": "pdfcraft-req-0001",
+      "id": "7",
+      "kind": "ticket",
+      "requirement_id": "req-0001",
+      "requirement_title": "PdfCraft",
+      "title": "README 重写 + changelog 0.1.0 + GLOSSARY / ADR + 仓库卫生与能力项数断言"
+    }
+  ],
+  "components": [],
+  "flowDependencies": [],
+  "flows": [],
+  "gitHead": "674053dc58567f21083e76b4fc96679e80ee2059",
+  "mode": "thin",
+  "openTicketCount": 0,
+  "openTickets": [],
+  "packaging": "standard",
+  "platform": "x86_64-pc-windows-msvc",
+  "pluginDependencies": [],
+  "previous_release": null,
+  "publishedAtMs": 1798914080670,
+  "releasedAt": 1798914080670,
+  "result": {
+    "appId": "pdfcraft",
+    "catalog": "d:\\svcd\\data\\catalog\\index.json",
+    "changelog": "d:\\svcd\\data\\catalog\\changelog\\pdfcraft.json",
+    "detail": "d:\\svcd\\data\\catalog\\details\\pdfcraft.md",
+    "existingVersion": null,
+    "ok": true,
+    "packages": [
+      {
+        "device": null,
+        "file": "pdfcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+        "path": "d:\\svcd\\data\\catalog\\packages\\pdfcraft-0.1.0-x86_64-pc-windows-msvc.spk",
+        "platform": "x86_64-pc-windows-msvc",
+        "sha256": "c07db01874395152376b4f9b7d38cdf205999779486b10f53948e3cc09f9017a",
+        "size": 250439168
+      }
+    ],
+    "signed": true,
+    "target": {
+      "branch": "main",
+      "kind": "local",
+      "official": true,
+      "officialRepo": null,
+      "path": "d:\\svcd\\data\\catalog",
+      "repo": null
+    },
+    "version": "0.1.0"
+  },
+  "sourceRevision": "674053dc58567f21083e76b4fc96679e80ee2059",
+  "target": {
+    "branch": "main",
+    "kind": "local",
+    "official": true,
+    "officialRepo": null,
+    "path": "d:\\svcd\\data\\catalog",
+    "repo": null
+  },
+  "version": "0.1.0"
+}

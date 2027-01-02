@@ -1,0 +1,140 @@
+{
+  "format": "webxui.component/1",
+  "name": "TextField",
+  "title": "TextField",
+  "description": "文本输入；支持 type/必填/长度/范围/pattern/只读与多行",
+  "entry": "TextField.svelte",
+  "props": {
+    "value": {
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "placeholder": {
+      "type": "string"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "readOnly": {
+      "type": "boolean",
+      "description": "只读：可聚焦可复制，不可编辑"
+    },
+    "required": {
+      "type": "boolean",
+      "description": "必填；设置 required + aria-required"
+    },
+    "type": {
+      "type": "\"text\" | \"password\" | \"search\" | \"number\" | \"email\" | \"url\" | \"tel\"",
+      "default": "text",
+      "description": "原生 input type；multiline 时忽略"
+    },
+    "name": {
+      "type": "string",
+      "description": "表单字段名"
+    },
+    "inputMode": {
+      "type": "\"text\" | \"email\" | \"tel\" | \"number\" | \"url\"",
+      "description": "软键盘/输入类型提示"
+    },
+    "multiline": {
+      "type": "boolean",
+      "description": "多行输入（textarea）"
+    },
+    "rows": {
+      "type": "number",
+      "default": 3,
+      "description": "textarea 行数"
+    },
+    "maxLength": {
+      "type": "number"
+    },
+    "minLength": {
+      "type": "number"
+    },
+    "min": {
+      "type": "json",
+      "description": "原生 min（number/date 等）"
+    },
+    "max": {
+      "type": "json",
+      "description": "原生 max（number/date 等）"
+    },
+    "pattern": {
+      "type": "string",
+      "description": "原生 pattern"
+    },
+    "autocomplete": {
+      "type": "string"
+    },
+    "leadingIcon": {
+      "type": "string",
+      "description": "输入框左侧图标名（Lucide 图标名或核心旧名）"
+    },
+    "helperText": {
+      "type": "string",
+      "description": "辅助说明；有 error 时让位"
+    },
+    "error": {
+      "type": "string",
+      "description": "错误文案；非空即错误态"
+    },
+    "width": {
+      "type": "number",
+      "description": "固定宽度（DIP）"
+    },
+    "height": {
+      "type": "number",
+      "description": "固定高度（DIP）"
+    },
+    "minWidth": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "maxWidth": {
+      "type": "number"
+    },
+    "maxHeight": {
+      "type": "number"
+    },
+    "grow": {
+      "type": "number",
+      "description": "flex-grow"
+    },
+    "shrink": {
+      "type": "number",
+      "description": "flex-shrink"
+    },
+    "basis": {
+      "type": "number",
+      "description": "flex-basis（DIP）"
+    },
+    "alignSelf": {
+      "type": "\"start\" | \"center\" | \"end\" | \"stretch\""
+    },
+    "order": {
+      "type": "number",
+      "description": "排列顺序，小的在前"
+    },
+    "widthPercent": {
+      "type": "number",
+      "description": "百分比宽度（0–100）"
+    },
+    "heightPercent": {
+      "type": "number",
+      "description": "百分比高度（0–100）"
+    }
+  },
+  "slots": {},
+  "events": {
+    "submit": {
+      "description": "组件发出的标准 Svelte 事件"
+    },
+    "change": {
+      "description": "动作处理器（回调 prop）"
+    }
+  }
+}

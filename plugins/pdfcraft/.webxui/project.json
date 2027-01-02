@@ -1,0 +1,20 @@
+{
+  "app": {
+    "desc": "PdfCraft · 标准 spk 应用",
+    "entryPage": "",
+    "icon": "",
+    "id": "pdfcraft",
+    "name": "PdfCraft",
+    "platforms": [],
+    "version": "0.1.0"
+  },
+  "format": "webxui-project/1",
+  "id": "proj-0a7e9487ea59",
+  "migrations": [],
+  "name": "PdfCraft",
+  "revision": 1798898930028,
+  "tables": [],
+  "tokens": null,
+  "updatedAt": 1798898930028,
+  "visibility": "private"
+}

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "pdfcraft",
+  "entries": [
+    {
+      "version": "0.1.0",
+      "date": "2027-01-02",
+      "summary": "首个 spk 交付：Rust 桥 19 项能力 + 上游 WebASM 站作 UI 入口 + 七牛 prebuild 镜像取件",
+      "changes": [
+        "能力面 19 项：3 模板（ping / state / bootstrap）+ 3 桥（tools / call / batch）+ 13 薄封装（command_list / command_run / command_batch / render_preview / doc_open / doc_inspect / doc_save / doc_close / text_extract / text_find / doc_combine / doc_split / doc_optimize），上限 32；上游全部工具经 call 可达。",
+        "常驻 `pdfcraft-cli mcp` 无头会话：`--headless` 能力感知（实测 v0.23.2 不认，不传）、不传 `--compact`；只读调用坏会话后重试一次，写类不重试并注明可能已执行，超时不重试；插件停止时终止子进程。",
+        "配置 6 键（cli_path / read_roots / write_root / timeout_ms / extra_args / env）与 `--check-config` 自检；越界判定只在上游，写根不授予读。",
+        "`state.recent` 记录最近文档（按时间倒序、最多 20 条、只存路径与时间）。",
+        "UI 入口：上游 WebASM 静态站摊平在 `package/payload/web` 根，manifest `ui = {type: web, entry: index.html}`；宿主注入 `<base href>` 后静态请求无 404；缺树时落最小提示页。",
+        "构建：`build.sh` 改为 prepare_payload.py → 跳过 Vite（不删 `payload/web`）→ cargo build；`PDFCRAFT_SKIP_PREBUILD=1` 分支可用。",
+        "prebuild 资产钉在 `prebuild.json`（上游 v0.23.2，四份资产 + SHA256SUMS 摘要），七牛镜像公开匿名只读、构建期不需凭据；`prebuild_mirror.py` 支持 manifest / plan / local / upload / verify / --pin，版本目录不可变。",
+        "随包许可与归属：`package/NOTICE-pdfcraft.md`、`payload/third-party/pdfcraft/*`、站内自带 LICENSE/NOTICE，图标取上游 app 图标（`payload/icons/pdfcraft.ico`）。",
+        "`.plugin.json` 平台收敛到四个：x86_64-pc-windows-msvc、x86_64-unknown-linux-gnu、x86_64-apple-darwin、aarch64-apple-darwin。"
+      ]
+    }
+  ],
+  "releases": []
+}

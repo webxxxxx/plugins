@@ -1,0 +1,16 @@
+.workbench/revision.json
+.workbench/index.json
+releases/pending.json
+target/
+out/
+dist/
+.vite/
+node_modules/
+sdk/
+package/payload/bin/
+package/payload/web/
+# 上游归档里的 LICENSE/NOTICE 由 prepare_payload.py 每次构建解出来，不入库
+package/payload/third-party/
+.cache/
+__pycache__/
+*.pyc

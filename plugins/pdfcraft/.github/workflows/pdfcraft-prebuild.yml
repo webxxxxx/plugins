@@ -1,0 +1,92 @@
+name: pdfcraft-prebuild
+# 把 prebuild.json 钉住的 PdfCraft 上游产物镜像到七牛 prebuild/pdfcraft/<version>/。
+# 两个任务：
+#   dry-run  —— 取回资产、核对 sha256/size、打印上传计划；不需要任何凭据。
+#   mirror   —— 真上传（需要 QINIU_* secrets）；版本目录已存在就拒绝覆盖。
+#               secrets 没配时明确跳过并打印缺哪个，不算失败（dry-run 照常跑）。
+# 镜像 public-read：上传后的逐对象回读是匿名 GET，不需要凭据。
+# 域名与凭据不进仓库：只从 secrets / 环境变量来；这个文件里只出现变量名。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 离线单测：manifest 派生、版本目录不可变、--pin 核对不过不写。不需要凭据。
+      - name: Offline unit tests for the mirror tooling
+        run: python3 -m unittest discover tests/prebuild
+
+      # 只取上游 release（不配 PDFCRAFT_PREBUILD_BASE），核对摘要并打印计划；
+      # 这一步不需要七牛凭据，也不需要 qiniu SDK。
+      - name: Validate assets and print the upload plan (no credentials)
+        run: python3 scripts/prebuild_mirror.py plan
+
+      # 直接用通用工具再干跑一次：证明从 prebuild.json 推出来的上传清单能被 qiniu_prebuild.py 接受
+      - name: Dry-run the upload with the generic tool
+        run: |
+          VERSION=$(python3 -c "import json;print(json.load(open('prebuild.json'))['version'])")
+          python3 scripts/prebuild_mirror.py manifest --out "$RUNNER_TEMP/upload-manifest.json"
+          python3 scripts/qiniu_prebuild.py \
+            --manifest "$RUNNER_TEMP/upload-manifest.json" \
+            --dir ".cache/prebuild/$VERSION" \
+            --dry-run
+
+      - name: Write the mirror layout locally and check it
+        run: |
+          python3 scripts/prebuild_mirror.py local --out-dir "$RUNNER_TEMP/mirror"
+          ls -l "$RUNNER_TEMP/mirror/prebuild/pdfcraft"
+
+  mirror:
+    needs: dry-run
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      # 凭据只从 secrets 来，绝不写进 workflow 文件或日志。域名同理（按凭据对待）。
+      QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
+      QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
+      QINIU_BUCKET: ${{ secrets.QINIU_BUCKET }}
+      QINIU_DOMAIN: ${{ secrets.QINIU_DOMAIN }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 没有 secrets 就没有可上传的东西：明确跳过并打印缺哪个，
+      # 而不是拿空环境变量去撞七牛（那会以误导性的「missing Qiniu credentials」失败）。
+      # dry-run 任务不受影响，永远跑。
+      - name: Check the Qiniu secrets
+        id: creds
+        run: |
+          missing=""
+          for name in QINIU_ACCESS_KEY QINIU_SECRET_KEY QINIU_BUCKET QINIU_DOMAIN; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::没配 secrets:$missing —— 跳过上传；dry-run 任务照常跑，配好 secrets 后重跑本 workflow 即可。"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Qiniu SDK
+        if: steps.creds.outputs.ready == 'true'
+        run: python3 -m pip install --disable-pip-version-check --quiet 'qiniu==7.18.0'
+
+      # 上传前会先查公网基址上是否已有这个版本目录；有就非零退出、一个对象都不写。
+      # 上传后会逐个回读校验 size/sha256（对 manifest.json / SHA256SUMS / prebuild.json）。
+      - name: Upload prebuild mirror and read it back
+        if: steps.creds.outputs.ready == 'true'
+        run: python3 scripts/prebuild_mirror.py upload

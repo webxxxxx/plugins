@@ -1,0 +1,657 @@
+{
+  "capabilities": [
+    {
+      "desc": "示例能力：回显 message，用于验证插件协议",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "ping"
+    },
+    {
+      "desc": "标准项目状态持久化：load/save/delete/get/set/patch，写插件 data/state/state.json",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "type": "string"
+          },
+          "patch": {
+            "type": "object"
+          },
+          "path": {
+            "type": "string"
+          },
+          "state": {},
+          "value": {}
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      "name": "state"
+    },
+    {
+      "desc": "安装时执行项目表迁移（经宿主 Turso 插件执行幂等 migrate）",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "database": {
+            "type": "string"
+          },
+          "migrations": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "database",
+          "migrations"
+        ],
+        "type": "object"
+      },
+      "name": "bootstrap"
+    },
+    {
+      "desc": "列出上游 pdfcraft-cli mcp 的工具面：名称 / 描述 / inputSchema（自动翻页取完整清单，运行期以这里返回的为准）",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "tools"
+    },
+    {
+      "desc": "通用透传：把任意上游 MCP 工具（含上游自己的 command_batch 与命令层工具）转给 pdfcraft-cli mcp 的 tools/call",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "description": "上游那个工具的参数对象",
+            "type": "object"
+          },
+          "timeout_ms": {
+            "description": "本次调用的超时毫秒（1..300000，默认用配置的 timeout_ms）",
+            "maximum": 300000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "tool": {
+            "description": "上游 MCP 工具名（先用 tools 看清单，例如 doc_open / doc_inspect / doc_save）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "type": "object"
+      },
+      "name": "call"
+    },
+    {
+      "desc": "插件侧批量：一次会话内按顺序串行转发最多 256 步，逐项返回（非原子；continueOnError 默认 true）",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "description": "步骤数组，每项 {\"tool\": 上游工具名, \"arguments\": {...}}",
+            "items": {
+              "properties": {
+                "arguments": {
+                  "type": "object"
+                },
+                "tool": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool"
+              ],
+              "type": "object"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "type": "array"
+          },
+          "continueOnError": {
+            "default": true,
+            "description": "false 时遇到第一个失败项就短路，并在返回体里回填 stoppedAt",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "calls"
+        ],
+        "type": "object"
+      },
+      "name": "batch"
+    },
+    {
+      "desc": "Every registered PdfCraft command with its menu, shortcut, whether it is enabled now, and the tool that automates it.",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "doc": {
+            "description": "Document id from doc_open or doc_list.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "enabled_only": {
+            "type": "boolean"
+          },
+          "filter": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "command_list"
+    },
+    {
+      "desc": "Run a registry command through its headless tool. Pass that tool's arguments in params (see command_list). Unknown params are ignored with warnings; path confinement still applies.",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "command_run"
+    },
+    {
+      "desc": "Run steps in order (at most 1000). Returns completed/failed counts and per-step ok/result/error; stop_on_error defaults to true.",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "steps": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "params": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "stop_on_error": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "type": "object"
+      },
+      "name": "command_batch"
+    },
+    {
+      "desc": "Render a PNG bounded by max_side (default 1024), without changing or saving the document. Page defaults to 1; doc may be omitted when exactly one document is open. Render warnings follow the image as page_render gives them.",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "doc": {
+            "description": "Document id from doc_open or doc_list.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_side": {
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "page": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "render_preview"
+    },
+    {
+      "desc": "Open a PDF file and return its document id, page count and whether it can be edited. A path that ends in open parameters, as help systems pass them (`manual.pdf#page=12`, `#nameddest=Intro` or `#Intro`), opens the file and reports its destination as link_open does; a path that names a file opens as it is. `warnings` lists the errors of the form's scripts on open, including the messages that they were stopped or turned off.",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "description": "User or owner password for encrypted files.",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "doc_open"
+    },
+    {
+      "desc": "With doc, return doc_info; otherwise return information for every open document (empty documents array when none are open).",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "doc": {
+            "description": "Document id from doc_open or doc_list.",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "doc_inspect"
+    },
+    {
+      "desc": "Save to its own file (an incremental update, which keeps signatures valid) or to a new path (a full rewrite). The write is atomic. flatten_fill_sign bakes Fill & Sign text, marks and signatures into the page first and removes those annotations; other comments and form fields stay. Omit it, or pass false, to leave them editable.",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "doc": {
+            "description": "Document id from doc_open or doc_list.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "flatten_fill_sign": {
+            "description": "Bake Fill & Sign marks into the page before writing. Default false.",
+            "type": "boolean"
+          },
+          "full": {
+            "description": "Force a full rewrite (or, with false, an incremental update).",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Save as this file. Omit to save in place.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc"
+        ],
+        "type": "object"
+      },
+      "name": "doc_save"
+    },
+    {
+      "desc": "Close a document. Fails if it has unsaved changes unless discard_changes is true.",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "discard_changes": {
+            "type": "boolean"
+          },
+          "doc": {
+            "description": "Document id from doc_open or doc_list.",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "doc"
+        ],
+        "type": "object"
+      },
+      "name": "doc_close"
+    },
+    {
+      "desc": "Extract the text of some or all pages, in reading order. With rect, only the text inside that rectangle on each page, as Column select takes it: one row per visual line, side-by-side pieces (table cells) separated by a tab. With format \"html\", each page also carries html, the same text as Copy with formatting puts on the clipboard (paragraphs, bold, italic, size, colour and font family), and styles_incomplete when some styles had to be left out. With rect, the html is that text in line order, not split into the column's rows and cells. A page whose content was cut at the renderer's limits carries truncated: true; its text is incomplete. The HTML of one call is capped at 32 MiB in total; pages past the cap carry empty html with styles_incomplete. html_truncated is set when that cap is reached or when a page's own copy was cut at its span or size cap.",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "doc": {
+            "description": "Document id from doc_open or doc_list.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "format": {
+            "description": "text (default) or html: also return each page's text as formatted HTML.",
+            "enum": [
+              "text",
+              "html"
+            ],
+            "type": "string"
+          },
+          "pages": {
+            "description": "1-based page numbers to extract (default: all).",
+            "items": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "rect": {
+            "description": "Column select: [x0, y0, x1, y1] in points from the top-left of the displayed page; a glyph counts when its centre is inside.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          }
+        },
+        "required": [
+          "doc"
+        ],
+        "type": "object"
+      },
+      "name": "text_extract"
+    },
+    {
+      "desc": "Find a phrase (case-insensitive, whitespace-normalised) and return matches in page order with page and line rectangles in points (origin top-left). Reads growing batches, looking one match past the limit for a continuation. Failed pages do not discard readable matches: warnings contains up to 100 {page, error, error_truncated} entries (errors capped at 1024 UTF-8 bytes), warning_count counts failed pages, and warnings_truncated reports a capped list. complete is false after a page failure or when more matches exist; next is present only for a match-limit continuation. With stop_at_limit the search ends at the limit-th match instead of looking for one more, so a lone early match doesn't read the rest of the document.",
+      "effect": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "doc": {
+            "description": "Document id from doc_open or doc_list.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "limit": {
+            "description": "Maximum matches (default 500). When another match exists, next holds start_page and skip to continue. complete is false for either additional matches or failed pages; an exhausted search with warnings has no next.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "skip": {
+            "description": "Matches to pass over on start_page before returning any (default 0).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start_page": {
+            "description": "Page to start searching from (default 1).",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "stop_at_limit": {
+            "description": "Stop at the limit-th match without looking for another (default false). The answer then has stopped_at_limit; when true, complete is false and next is only where to resume, so following it may find nothing more.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "doc",
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "text_find"
+    },
+    {
+      "desc": "Combine files, in order, into one PDF (bookmarks are kept under one entry per file). Images (PNG, JPEG, TIFF, GIF, BMP, JPEG 2000), .txt files and Office documents (Word, Excel, PowerPoint, OpenDocument, RTF; through an installed LibreOffice) are made into PDFs first. pages optionally chooses each file's pages, in step with paths: a range such as \"1-3, 6\" or null for all pages. passwords, also in step with paths, opens encrypted files (the open password, or the permissions password where a file's security doesn't allow copying pages; null for none). The result is not encrypted. Passwords are never echoed back. groups, also in step with paths, splits a file around others: entries with the same number (they must name the same path) are one file, copied once, so it keeps one bookmark at its first page, its links and its form fields; null for a file of its own. A group uses its first entry's password. When two files' forms name the same field, field_conflicts says what happens: \"rename\" (the default) keeps the fields separate by renaming the later one (Text1 becomes Text1-1) and the result lists renamed_fields as [[old, new], …] — scripts that refer to the old name are not rewritten; \"merge\" makes them one field, as before.",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "field_conflicts": {
+            "enum": [
+              "rename",
+              "merge"
+            ],
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": "array"
+          },
+          "open": {
+            "description": "Also open the result as a new document (default: only when out is omitted).",
+            "type": "boolean"
+          },
+          "out": {
+            "description": "File to write. Omit to open the result as a new unsaved document instead.",
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": "array"
+          },
+          "passwords": {
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": "array"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "type": "object"
+      },
+      "name": "doc_combine"
+    },
+    {
+      "desc": "Split into several files written to out_dir: every N pages, before given pages, at top-level bookmarks (bookmarks: true; files named after them, repeated titles get -2, -3), or by file size (max_mb). Files are <name>-partK.pdf.",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "description": "1-based page numbers that start a new part.",
+            "items": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "bookmarks": {
+            "type": "boolean"
+          },
+          "doc": {
+            "description": "Document id from doc_open or doc_list.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "every": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_mb": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "out_dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc",
+          "out_dir"
+        ],
+        "type": "object"
+      },
+      "name": "doc_split"
+    },
+    {
+      "desc": "Write an optimized copy to `path` (Acrobat's PDF Optimizer). preset: standard (default; Reduce File Size's choices) or mobile (images to 96 ppi above 144, JPEG high quality); the options below change it. compatibility: retain (default; keeps the document's version, or 1.5 when object streams are written), 1.4, 1.5, 1.6, 1.7 or 2.0. merge_fragments (default true) first puts a page picture drawn as many stacked image strips (as some PDF printers write it) back together into one image, so it can be resampled (merged_images, fragments_merged). color / gray: { downsample, ppi, above_ppi, compression: jpeg|zip|retain, quality 1–100 } (defaults: downsample to 150 ppi above 225, JPEG 60). mono: { downsample, ppi, above_ppi, compression: ccitt_g4|jbig2|retain } for black-and-white images and image masks (default: averaged down to 300 ppi above 450 ppi, counted in images_resampled; stored losslessly as CCITT Group 4 or JBIG2 (or 1-bit Flate, once resampled or packed from more bits) when that is smaller, up to 16 JBIG2 images sharing one symbol dictionary (/JBIG2Globals) where that is smaller still (image masks and DeviceGray images named directly, of at most 64 Mi pixels, which redaction can store again without it), Group 3 fax images, JBIG2 images, black-and-white RGB and indexed images using only palette entries 0 and 1 among them, counted in images_recompressed; a picture's stencil /Mask and one-bit /SMask are stored again the same way, at their size, not resampled and sharing no dictionary, counted as images; retain resamples only, a CCITT image staying CCITT, a JBIG2 image JBIG2 and any other becoming Flate). Images past what one run may decode stay as they are, counted in images_refused; streams it only stores with Flate past that stay LZW, uncounted. Images are measured where pages draw them and replaced only when smaller. discard_*: thumbnails (default true), alternate_images (true), tags, search_index (removes the catalog's /PieceInfo entries whose application name contains \"index\" in any letter case; search_indexes), print_settings (entries removed: print_settings), form_actions (submit, import and reset actions removed: form_actions; the fields and links stay, and the actions chained after one still run); flate_unencoded (true); object_streams (default true; always off for 1.4); lzw_to_flate (true) decodes LZW streams and stores them with Flate instead, leaving any it cannot decode unchanged (lzw_streams counts the streams converted); remove_invalid_links and remove_unreferenced_dests (true); discard_external_refs takes GoToR, GoToE, Launch and ImportData actions, and Thread actions with /F, out of links and bookmarks, removes a link left with nothing to do, and keeps links within the document and web links (external_links, external_bookmarks); images and forms the pages list but never draw are always dropped (unused_xobjects). discard: Remove Hidden Information categories (metadata, attachments, comments, form-fields, hidden-text, hidden-layers, bookmarks, links-actions-scripts, private-data). Signed documents are refused. target_bytes (optional): if the copy is larger, retry with up to 5 progressively stronger image settings (downsample to at most 110, 96, 72, 54, 36 ppi, applied to colour and grey images; images set to JPEG also get JPEG quality at most 45, 35, 28, 20, 12, while zip and retain images keep their encoding and only get the lower ppi) and stop at the first copy that fits; reports target_reached, attempts and target_settings, and writes the smallest copy with target_reached false when none fits. Without it nothing changes. The open document is unchanged.",
+      "effect": "write",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "type": "object"
+          },
+          "compatibility": {
+            "enum": [
+              "retain",
+              "1.4",
+              "1.5",
+              "1.6",
+              "1.7",
+              "2.0"
+            ],
+            "type": "string"
+          },
+          "discard": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "discard_alternate_images": {
+            "type": "boolean"
+          },
+          "discard_external_refs": {
+            "type": "boolean"
+          },
+          "discard_form_actions": {
+            "type": "boolean"
+          },
+          "discard_print_settings": {
+            "type": "boolean"
+          },
+          "discard_search_index": {
+            "type": "boolean"
+          },
+          "discard_tags": {
+            "type": "boolean"
+          },
+          "discard_thumbnails": {
+            "type": "boolean"
+          },
+          "doc": {
+            "description": "Document id from doc_open or doc_list.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "flate_unencoded": {
+            "type": "boolean"
+          },
+          "gray": {
+            "type": "object"
+          },
+          "lzw_to_flate": {
+            "type": "boolean"
+          },
+          "merge_fragments": {
+            "type": "boolean"
+          },
+          "mono": {
+            "type": "object"
+          },
+          "object_streams": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "preset": {
+            "enum": [
+              "standard",
+              "mobile"
+            ],
+            "type": "string"
+          },
+          "remove_invalid_links": {
+            "type": "boolean"
+          },
+          "remove_unreferenced_dests": {
+            "type": "boolean"
+          },
+          "target_bytes": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "doc",
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "doc_optimize"
+    }
+  ],
+  "config": "config/config.json",
+  "configCheck": {
+    "args": [
+      "--check-config"
+    ],
+    "path": "payload/bin/pdfcraft"
+  },
+  "configSchema": "config.schema.json",
+  "dependencies": [],
+  "desc": "PdfCraft · 标准 spk 应用",
+  "exec": {
+    "path": "payload/bin/pdfcraft",
+    "ready": "notify"
+  },
+  "icons": {
+    "ico": "payload/icons/pdfcraft.ico"
+  },
+  "id": "pdfcraft",
+  "minSvcd": "0.2.13",
+  "name": "PdfCraft",
+  "protocol": 3,
+  "schema": 1,
+  "ui": {
+    "entry": "index.html",
+    "type": "web"
+  },
+  "version": "0.1.0"
+}

@@ -1,0 +1,8 @@
+{
+  "cli_path": "",
+  "read_roots": [],
+  "timeout_ms": 60000,
+  "write_root": "",
+  "extra_args": [],
+  "env": {}
+}
