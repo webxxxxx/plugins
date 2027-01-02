@@ -335,9 +335,6 @@ pub(crate) fn execute_attempt(
                 ))
             }
         };
-        plugin.managed.update_unit(work_unit_id, |stored| {
-            stored.segment_prompts = prompts.clone();
-        });
         prompts
     } else if unit.segment_prompts.is_empty() {
         if input.get("answers").is_some() {
@@ -355,14 +352,12 @@ pub(crate) fn execute_attempt(
                     ))
                 }
             };
-            plugin.managed.update_unit(work_unit_id, |stored| {
-                stored.segment_prompts = prompts.clone();
-            });
             prompts
         }
     } else {
         unit.segment_prompts.clone()
     };
+    unit.segment_prompts = segment_prompts.clone();
     let max_steps = match parse_max_steps(input) {
         Ok(steps) => steps,
         Err(failure) => {
