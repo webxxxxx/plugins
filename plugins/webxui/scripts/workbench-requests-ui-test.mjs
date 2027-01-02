@@ -310,6 +310,21 @@ test("schema fields describe question options, labels, multi-select and free tex
     }),
   );
   assert.equal(multi.fields[0].multiple, true);
+  const reordered = describeRequestSchema(
+    question({
+      schema: {
+        ...QUESTION_SCHEMA,
+        properties: {
+          freeText: QUESTION_SCHEMA.properties.freeText,
+          selected: QUESTION_SCHEMA.properties.selected,
+        },
+      },
+    }),
+  );
+  assert.deepEqual(
+    reordered.fields.map((field) => field.name),
+    ["selected", "freeText"],
+  );
   assert.deepEqual(initialDraft(question()).fields.selected, ["a"]);
   assert.equal(initialDraft(question()).fields.freeText, "");
 });

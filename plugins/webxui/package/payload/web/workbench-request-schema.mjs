@@ -252,6 +252,11 @@ export function describeRequestSchema(request) {
         markRecommended,
       }),
     );
+    if (markRecommended) {
+      const order = (field) =>
+        field.name === "selected" ? 0 : field.name === "freeText" ? 2 : 1;
+      fields.sort((left, right) => order(left) - order(right));
+    }
     return { mode: "object", fields, required, schema };
   }
   if (type === "object") {
