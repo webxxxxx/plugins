@@ -35,43 +35,62 @@ function isQuestionRequest(request) {
   return request?.kind === "question";
 }
 
+function isGateRequest(request) {
+  return request?.kind === "gate";
+}
+
 function visibleRequestDescription(request) {
   if (isApprovalRequest(request)) return "";
-  if (isQuestionRequest(request)) return questionDescriptionIntro(request.description);
+  if (isQuestionRequest(request) || isGateRequest(request)) {
+    return questionDescriptionIntro(request.description);
+  }
   return request.description || "";
 }
 
-function renderReadOnlyQuestion(request) {
+function renderReadOnlySelection(request) {
   const wrap = el("div", "wb-request-readonly-question");
   const answer = request.answer;
   const answers = answer && typeof answer === "object" && !Array.isArray(answer) ? answer : {};
   const form = describeRequestSchema(request);
-  const selectedField = form.fields.find((field) => field.name === "selected");
-  const selected = new Set(Array.isArray(answers.selected) ? answers.selected : []);
-  if (selectedField?.options?.length) {
-    const fieldset = el("fieldset", "wb-request-options wb-request-options-readonly");
-    fieldset.append(el("legend", "", selectedField.label));
-    for (const option of selectedField.options) {
-      const chosen = selected.has(option.value);
-      const row = el(
-        "div",
-        `wb-option wb-option-readonly${chosen ? " is-selected" : ""}`,
-      );
-      row.dataset.optionValue = option.value;
-      row.append(el("span", "wb-option-text", option.label));
-      if (option.recommended) {
-        row.append(el("span", "wb-badge wb-option-recommended", "推荐"));
+  let renderedOptions = false;
+  let renderedText = false;
+  for (const field of form.fields) {
+    const raw = answers[field.name];
+    const selected = new Set(
+      Array.isArray(raw)
+        ? raw.filter((value) => typeof value === "string")
+        : typeof raw === "string" && raw
+          ? [raw]
+          : [],
+    );
+    if (field.options?.length) {
+      renderedOptions = true;
+      const fieldset = el("fieldset", "wb-request-options wb-request-options-readonly");
+      fieldset.append(el("legend", "", field.label));
+      for (const option of field.options) {
+        const chosen = selected.has(option.value);
+        const row = el(
+          "div",
+          `wb-option wb-option-readonly${chosen ? " is-selected" : ""}`,
+        );
+        row.dataset.optionValue = option.value;
+        row.append(el("span", "wb-option-text", option.label));
+        if (option.recommended) {
+          row.append(el("span", "wb-badge wb-option-recommended", "推荐"));
+        }
+        if (chosen) row.append(el("span", "wb-badge done", "已选"));
+        fieldset.append(row);
       }
-      if (chosen) row.append(el("span", "wb-badge done", "已选"));
-      fieldset.append(row);
+      wrap.append(fieldset);
+    } else if (field.kind === "string") {
+      const text = typeof raw === "string" ? raw.trim() : "";
+      if (text) {
+        wrap.append(el("p", "wb-meta wb-request-readonly-text", `${field.label}：${text}`));
+        renderedText = true;
+      }
     }
-    wrap.append(fieldset);
   }
-  const freeText = typeof answers.freeText === "string" ? answers.freeText.trim() : "";
-  if (freeText) {
-    wrap.append(el("p", "wb-meta wb-request-readonly-text", `自由填写：${freeText}`));
-  }
-  if (selected.size === 0 && !freeText) {
+  if (!renderedOptions && !renderedText) {
     wrap.append(el("p", "wb-meta", "（无答案）"));
   }
   return wrap;
@@ -134,13 +153,13 @@ function renderReadOnlyItem(request) {
   if (description) {
     item.append(el("p", "wb-meta wb-request-description", description));
   }
-  const questionForm = isQuestionRequest(request) ? describeRequestSchema(request) : null;
-  const richQuestion =
-    questionForm?.fields?.some(
-      (field) => field.name === "selected" || field.name === "freeText",
-    ) ?? false;
-  if (richQuestion) {
-    item.append(renderReadOnlyQuestion(request));
+  const selectionForm =
+    isQuestionRequest(request) || isGateRequest(request)
+      ? describeRequestSchema(request)
+      : null;
+  const hasOptions = selectionForm?.fields?.some((field) => field.options?.length > 0) ?? false;
+  if (hasOptions) {
+    item.append(renderReadOnlySelection(request));
   } else {
     const answer = el("pre", "wb-request-answer");
     answer.textContent =

@@ -332,6 +332,39 @@ test("schema fields describe question options, labels, multi-select and free tex
   assert.equal(initialDraft(question()).fields.freeText, "");
 });
 
+test("gate options use description labels and approval keeps default decision labels", () => {
+  const gate = question({
+    kind: "gate",
+    group_kind: "gate",
+    title: "G1 需求与规格确认",
+    description:
+      "确认需求、规格与验收范围；确认后进入原型或拆票\n\n选项：\n- approve: 确认，进入下一阶段\n- rework: 要求修改",
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["decision"],
+      properties: {
+        decision: { type: "string", enum: ["approve", "rework"], title: "决定" },
+        feedback: { type: "string", title: "返工意见", maxLength: 4000 },
+      },
+    },
+  });
+  const gateDecision = describeRequestSchema(gate).fields.find(
+    (field) => field.name === "decision",
+  );
+  assert.deepEqual(gateDecision.options, [
+    { value: "approve", label: "确认，进入下一阶段" },
+    { value: "rework", label: "要求修改" },
+  ]);
+  const approvalDecision = describeRequestSchema(approval()).fields.find(
+    (field) => field.name === "decision",
+  );
+  assert.deepEqual(approvalDecision.options, [
+    { value: "approve", label: "批准" },
+    { value: "deny", label: "拒绝" },
+  ]);
+});
+
 test("question description intro keeps custom text and drops generated options", () => {
   assert.equal(questionDescriptionIntro("选项：\n- a: Docker 部署\n- b: 原生二进制"), "");
   assert.equal(

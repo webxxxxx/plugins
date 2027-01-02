@@ -59,6 +59,9 @@ function stringEnum(value) {
 }
 
 function optionLabel(name, value, optionLabels) {
+  if (optionLabels && Object.prototype.hasOwnProperty.call(optionLabels, value)) {
+    return optionLabels[value];
+  }
   const labels =
     name === "decision"
       ? DECISION_LABELS

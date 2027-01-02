@@ -178,6 +178,37 @@ const rows = [
     schema: RECOVERY_SCHEMA,
   }),
   row({
+    id: "q-gate",
+    group_id: "g-gate",
+    run_id: "run-gate",
+    run: "run-gate",
+    work_unit_id: "wu-gate",
+    kind: "gate",
+    group_kind: "gate",
+    title: "G1 需求与规格确认",
+    description:
+      "确认需求、规格与验收范围；确认后进入原型或拆票\n\n选项：\n- approve: 确认，进入下一阶段\n- rework: 要求修改",
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["decision"],
+      properties: {
+        decision: {
+          type: "string",
+          enum: ["approve", "rework"],
+          title: "决定",
+        },
+        feedback: { type: "string", title: "返工意见", maxLength: 4000 },
+      },
+      title: "G1 需求与规格确认",
+    },
+    status: "resolved",
+    state: "resolved",
+    group_state: "resolved",
+    answer: { decision: "approve", feedback: "保持现状" },
+    submission_id: "sub-gate",
+  }),
+  row({
     id: "q-late",
     group_id: "g-late",
     run_id: "run-late",
@@ -693,7 +724,7 @@ try {
   await evaluate(`document.getElementById('wb-request-filter-history').click()`);
   check(
     "历史页加载已处理/已关闭组",
-    await waitFor(`document.querySelectorAll('#wb-flow-requests .wb-flow-request').length === 7`, 20000),
+    await waitFor(`document.querySelectorAll('#wb-flow-requests .wb-flow-request').length === 8`, 20000),
   );
   check(
     "历史审批卡片区分通过与拒绝",
@@ -768,6 +799,25 @@ try {
         selected[0].textContent.includes('等测试完成') &&
         selected[0].textContent.includes('已选') &&
         !options.some((option) => option.textContent.includes('选项：'));
+    })()`),
+  );
+  await openGroup("g-gate");
+  check(
+    "历史 gate 渲染题干、选项、已选与反馈且无 JSON",
+    await waitFor(`(() => {
+      const readonly = ${cardExpr("g-gate")}?.querySelector('.wb-request-readonly');
+      const options = [...(readonly?.querySelectorAll('.wb-option-readonly') ?? [])];
+      const selected = options.filter((option) => option.classList.contains('is-selected'));
+      return readonly?.textContent.includes('G1 需求与规格确认') &&
+        readonly?.textContent.includes('确认需求、规格与验收范围') &&
+        options.length === 2 &&
+        options.some((option) => option.textContent.includes('确认，进入下一阶段')) &&
+        options.some((option) => option.textContent.includes('要求修改')) &&
+        selected.length === 1 &&
+        selected[0].textContent.includes('确认，进入下一阶段') &&
+        selected[0].textContent.includes('已选') &&
+        !readonly?.textContent.includes('"decision"') &&
+        readonly?.textContent.includes('返工意见：保持现状');
     })()`),
   );
   check("无控制台异常", consoleErrors.length === 0, consoleErrors);

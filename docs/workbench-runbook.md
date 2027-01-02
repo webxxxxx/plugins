@@ -43,6 +43,7 @@
 - 自动审批运行中同步（#292/ADR-0197）：项目设置保存或读取时 WebXUI 调用 Agent `managed_policy_update {workspace, auto_approval}`，更新匹配项目根（含 worktree）的未终态托管 WorkUnit policy（保留 stage）和活动受管 gate 的 `tools.auto_approve`；本地 policy 优先于旧 flow 快照。已 pending 的审批不被自动回答，question 自动回答设置从下一 Attempt 生效。
 - G1 后路由（#293/ADR-0198）：delivery flow 的 `tickets_prompt` 是原型分支与 spec 直达分支的汇合点，必须是 `join: "any"`；2027-01-02 的 DeckCraft run 因默认 `all` 在 G1 批准后把后续全部阶段误跳过并 succeeded，修复后 spec 分支应进入拆票/开发。
 - 待办历史（#293/ADR-0198）：只读审批显示已通过/已拒绝/部分通过与可读决定文案；只读 question 显示完整题目、自定义题干、全部选项（已选/推荐）和自由填写答案。
+- 待办历史 gate（#294/ADR-0199）：`kind=gate`（例如 G1「需求与规格确认」）同样按选择型请求渲染完整题目、`approve/rework` 选项、已选项与 `feedback` 返工意见，不再显示 `{"decision":"approve"}` JSON；选项标签优先采用 description 中的可读文案，approval 仍使用默认「批准/拒绝」。
 - 阶段产物检查能力为 `wb_flow_delivery_check`（`project_id` + `requirement_id`/`effort` + stage），stage 可为 `requirement`、`prototype`、`tickets`、`development`、`quality`。它只读 deck/spec/页面与票据，不读取旧 execution/Decision/watcher。
 - 开发阶段使用 `scope: "effort"` 的共享 worktree；此前由 `wb_flow_main_commit` activity 提交主工作区中的需求/原型/拆票改动。质量阶段在主工作区修复并提交，`wb_flow_delivery_check stage=quality` 要求工作区干净，G4 批准后由 flow 的 `wb_flow_build`/`wb_flow_publish` 写入发布记录。真实宿主端到端证据由 `#284` 回填。
 - 需求状态由最近一条 delivery run 投影，支持 pending/blocked/queued/running/waiting（parked）/paused/stopped_failed/completed；`wb_requirement_run_action` 可暂停/继续/取消活跃 run（parked 可取消）。手动发布只保留在选择发布页，不创建旧待发布记录。
