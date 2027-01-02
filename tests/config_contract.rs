@@ -207,7 +207,7 @@ fn an_invalid_config_still_answers_ping() {
 #[test]
 fn status_reports_the_broken_config_instead_of_panicking() {
     let fx = Fixture::new("config-status");
-    let mut app = deckcraft::DeckCraft::with_settings_result(
+    let app = deckcraft::DeckCraft::with_settings_result(
         &webxui_app_runtime::Context::from_env(),
         Err("read_roots 里的目录不存在：/nope".to_string()),
         fx.dead_cli_search(),

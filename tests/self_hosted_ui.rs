@@ -43,6 +43,15 @@ fn attr_values(html: &str, attr: &str) -> Vec<String> {
     values
 }
 
+/// 入口页是不是 `DECKCRAFT_SKIP_PREBUILD=1` 写出的最小提示页。
+///
+/// 提示页按 spec 就是**纯手写 HTML、不引任何外部资源**，所以「入口页至少引用一个
+/// 脚本/样式」这条只对真 WebASM 站成立；判据与 `scripts/prepare_payload.py` 写进
+/// 提示页的标记一致（`MINIMAL_INDEX_HTML` 里带 `DECKCRAFT_SKIP_PREBUILD`）。
+fn is_placeholder(html: &str) -> bool {
+    html.contains("DECKCRAFT_SKIP_PREBUILD")
+}
+
 #[test]
 fn the_entry_file_sits_on_the_payload_web_root() {
     let Some(_html) = index_html() else { return };
@@ -61,6 +70,14 @@ fn the_entry_file_sits_on_the_payload_web_root() {
 #[test]
 fn every_asset_reference_in_the_entry_page_is_relative() {
     let Some(html) = index_html() else { return };
+    if is_placeholder(&html) {
+        // 提示页按 spec 就是纯手写、不引外部资源：这里没有可改写的引用，
+        // 「引用要相对」由 `the_skip_prebuild_placeholder_is_a_plain_standalone_page` 兜。
+        eprintln!(
+            "跳过：payload/web/index.html 现在是 DECKCRAFT_SKIP_PREBUILD 的最小提示页，不是 WebASM 站（真站落位后本条逐引用核对相对路径）"
+        );
+        return;
+    }
 
     let mut refs = attr_values(&html, "src");
     refs.extend(attr_values(&html, "href"));
@@ -102,7 +119,7 @@ fn every_referenced_asset_exists_under_the_web_root() {
 #[test]
 fn the_skip_prebuild_placeholder_is_a_plain_standalone_page() {
     let Some(html) = index_html() else { return };
-    if !html.contains("DECKCRAFT_SKIP_PREBUILD") {
+    if !is_placeholder(&html) {
         // 真 WebASM 站已经落位：这条断言只对占位页有意义
         eprintln!("跳过：payload/web 现在是真 WebASM 站，不是占位页");
         return;
@@ -121,4 +138,30 @@ fn the_skip_prebuild_placeholder_is_a_plain_standalone_page() {
             "占位页不该引任何外部资源：{value}"
         );
     }
+}
+
+#[test]
+fn the_placeholder_marker_the_guard_looks_for_is_the_one_prepare_payload_writes() {
+    // 上面两处 `is_placeholder` 的判据跨语言：Rust 侧靠 Python 侧写进提示页的标记认出
+    // 「这不是 WebASM 站，别拿真站的断言去核对它」。改提示页文案时这条会先炸，
+    // 免得真站的逐引用核对被悄悄跳过。
+    let script = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("scripts")
+            .join("prepare_payload.py"),
+    )
+    .expect("scripts/prepare_payload.py 可读");
+    let start = script
+        .find("MINIMAL_INDEX_HTML = ")
+        .expect("prepare_payload.py 里要有 MINIMAL_INDEX_HTML 提示页模板");
+    let block = &script[start..];
+    let open = block.find("\"\"\"").expect("提示页模板是三引号字符串");
+    let rest = &block[open + 3..];
+    let close = rest.find("\"\"\"").expect("提示页模板有收尾的三引号");
+    let template = &rest[..close];
+
+    assert!(
+        is_placeholder(template),
+        "MINIMAL_INDEX_HTML 必须带 DECKCRAFT_SKIP_PREBUILD 标记：tests/self_hosted_ui.rs 靠它区分提示页与真 WebASM 站"
+    );
 }

@@ -156,7 +156,7 @@ python scripts/prebuild_mirror.py plan                    # 取回 + 校验 + dr
 python scripts/prebuild_mirror.py local --out-dir DIR     # 写本地镜像布局
 python scripts/prebuild_mirror.py upload                  # 真上传（要凭据）；版本目录已存在即非零退出
 python scripts/prebuild_mirror.py verify                  # 只回读校验
-python scripts/qiniu_prebuild.py --manifest … --dry-run   # 通用工具（一个副本，CU 自 skills/qiniu-prebuild）
+python scripts/qiniu_prebuild.py --manifest … --dry-run   # 通用工具（照 skills/qiniu-prebuild 的一个副本）
 ```
 
 目标布局 `prebuild/deckcraft/v0.21.0/{<四个资产>, SHA256SUMS, manifest.json}`；**版本目录不可变**
@@ -180,7 +180,7 @@ python scripts/qiniu_prebuild.py --manifest … --dry-run   # 通用工具（一
 ## 测试
 
 ```
-cargo test                                                        # 141 个用例（含真 CLI 的端到端链路）
+cargo test                                                        # 142 个用例（含真 CLI 的端到端链路）
 python -m unittest discover -s scripts/tests -p "test_*.py"       # 72 个用例（离线，不需凭据）
 python scripts/headless_probe.py --cli package/payload/bin/deckcraft-cli.exe \
     --read-root .probe/read --write-root .probe/write --json probe.json   # 无头实测（重跑裁定依据）

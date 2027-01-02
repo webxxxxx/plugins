@@ -188,18 +188,19 @@ payload/web/snippets/eframe-d31a8450ea12dfc1/inline0.js
 
 ```
 cargo test
+  lib 单元测试           12 passed   （state / roots）
   blob_contract         13 passed
   build_script           4 passed
   capabilities_contract 20 passed
   cli_lookup             8 passed
-  config_contract       12 passed
-  e2e_real_cli           6 passed
+  config_contract       10 passed
+  e2e_real_cli           6 passed   （本次跑在「包内 CLI 未落位」的跳过分支上，见 §7）
   manifest_contract     10 passed
   mcp_bridge            22 passed
-  self_hosted_ui         4 passed
+  self_hosted_ui         5 passed   （本次 payload/web 是 SKIP_PREBUILD 提示页，见 §7）
   state_contract        19 passed
   wrappers_contract     13 passed
-  （合计 141 passed / 0 failed）
+  （合计 142 passed / 0 failed）
 
 python -m unittest discover -s scripts/tests -p "test_*.py"
   Ran 72 tests … OK
@@ -233,3 +234,41 @@ python scripts/prebuild_mirror.py upload                                       #
    单测已覆盖，`upload` 的版本目录不可变与回读校验由假上传器单测覆盖。
 4. 浏览器侧 WebASM 站没有在宿主控制台里实机点开过（本机没有运行中的 svcd 控制台可装包）；
    入口自查改为静态核对：入口在 `payload/web` 根、引用全相对且引用的文件都在树里。
+
+## 7. G4 前质量复核（合并后的主工作区，独立重跑）
+
+不依赖票面结论，在项目主工作区从头重跑一遍。
+
+| 命令 | 结果 |
+|---|---|
+| `cargo test` | **142 passed / 0 failed**（12 单元 + 130 集成），零编译告警 |
+| `python -m unittest discover -s scripts/tests -p "test_*.py"` | `Ran 72 tests … OK` |
+| `cargo build --release --target x86_64-pc-windows-msvc`（由 `tests/build_script.rs` 经 `sh build.sh` 触发） | 成功，产出 `out/deckcraft.exe`；日志顺序 `prepare_payload → skipping frontend build → cargo build` |
+| `python scripts/prepare_payload.py --root . --platform x86_64-pc-windows-msvc` | 非零退出（预期路径）：七牛镜像 `http://spk.webx.xin/prebuild/deckcraft/v0.21.0/…` 404 → 显式回退 GitHub release → 下载主机被本机网络拒绝；**没有清空 payload、没有落任何字节**（校验先于清空） |
+
+本轮修掉的缺陷（见提交记录）：
+
+1. `tests/self_hosted_ui.rs::every_asset_reference_in_the_entry_page_is_relative` 在工作区只有
+   `DECKCRAFT_SKIP_PREBUILD` 提示页时**假红**：提示页按 spec 就是纯手写、不引任何外部资源，「入口页
+   至少要引用一个脚本/样式」只对真 WebASM 站成立。改为先按提示页标记判类（`is_placeholder`），提示页
+   跳过并打一行说明；新增 `the_placeholder_marker_the_guard_looks_for_is_the_one_prepare_payload_writes`
+   把「Rust 侧判据 == `scripts/prepare_payload.py` 写进提示页的标记」钉成断言 —— 以后改提示页文案
+   会让它先红，不会让真站的逐引用核对被默默跳过。
+2. `docs/acceptance-0.1.0.md` §5 的用例计数与 `tests/` 实际不符（把 12 个 lib 单元测试记成了
+   `config_contract`，README 的用例数也跟着少一个）—— 已按实跑结果重写；
+   `tests/config_contract.rs` 一处 `unused_mut` 告警清掉，测试构建零告警。
+
+### 本轮没能重跑的证据（环境限制，不是实现缺陷）
+
+- 本机没有 `.cache/prebuild/v0.21.0/` 的上游资产；`github.com` 可达但 release 下载主机
+  （`release-assets.githubusercontent.com`）被本机网络拒绝；七牛镜像域名 `spk.webx.xin` 可达，
+  但 `prebuild/deckcraft/v0.21.0/` 还没上传（资产与 `manifest.json` 都 404）。因此**不带
+  `DECKCRAFT_SKIP_PREBUILD` 的真 `build.sh` 在本机跑不完**：`package/payload/web` 目前只有提示页、
+  `package/payload/bin/deckcraft-cli.exe` 不存在，于是 `tests/e2e_real_cli.rs` 的 6 个用例跑在跳过
+  分支上、`tests/self_hosted_ui.rs` 核对的是提示页而不是 WebASM 站。
+- 后果与下一步：出 `.spk` 需要构建环境能下到上游资产，或先用操作员凭据把 §1 的四个资产 +
+  `SHA256SUMS` + `manifest.json` 传到七牛镜像（`python scripts/prebuild_mirror.py upload`，要
+  `QINIU_*`）再构建。完整构建成功后再跑一次 `cargo test`，`e2e_real_cli`（27 工具面 / 端到端链路 /
+  越界写不落盘 / `recent`）与 `self_hosted_ui`（真站引用全相对且都在树里）才会落到实跑分支上。
+- §6 的四条风险本轮同样没有新证据（Linux / macOS 归档成员路径、三个非本机平台打包、七牛真上传、
+  宿主控制台里点开 WebASM 站）。
