@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2027-01-02T16:12:34Z",
+  "generated_at": "2027-01-02T16:50:00Z",
   "releases": [
+    {
+      "version": "0.41.155",
+      "released": "2027-01-02T16:50:00Z",
+      "notes": "- feat(agent): flow 托管会话开放直接对话与运行中插话；question 卡片回答写回同一 flow RequestGroup，含 approval 的待办组在会话内 Flow 待办面板整组提交；G1–G4 gate 与 recovery 仍走 WebXUI（ADR-0217）"
+    },
     {
       "version": "0.41.154",
       "released": "2027-01-02T16:12:34Z",

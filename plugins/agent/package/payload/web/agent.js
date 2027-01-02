@@ -20,11 +20,8 @@ import { createPresetToolPickers } from './agent-preset-tools.js';
 import { createChildSessionLoader } from './agent-child-session.js';
 import { ICON_PATHS, iconSvg } from './agent-icons.js';
 import { summarizeBackgroundTasks } from './agent-task-summary.js';
-import {
-  MANAGED_SEND_ERROR,
-  managedSessionInfo,
-  openFlowRequestsTodo,
-} from './agent-managed-session.js';
+import { managedSessionInfo, openFlowRequestsTodo } from './agent-managed-session.js';
+import { createAgentFlowRequestsPanel } from './agent-flow-requests.js';
 import { showAgentToast } from './agent-toast.js';
 
 const ui = pluginUI();
@@ -85,6 +82,7 @@ const SESSION_GROUP_LIMIT = 5;
 const view = {
   sessionId: null,
   managed: false,
+  managedWorkUnitId: null,
   running: false,
   turnStartedAt: null,
   runningStatus: null,
@@ -211,6 +209,16 @@ const view = {
   },
 };
 Object.assign(view, { modelSelection: null, modelCatalog: null, modelCatalogLoading: false });
+
+const flowRequestsPanel = createAgentFlowRequestsPanel({
+  container: () => byId('flow_requests'),
+  hostRequest: (path, init) => ui.hostRequest(path, init),
+  onSubmitted: () => {
+    window.setTimeout(() => {
+      void refresh({ skipStatic: true }).catch(() => {});
+    }, 150);
+  },
+});
 
 const modelSelector = createModelSelector({ view, ui, showError, onCatalogLoaded: () => renderComposerToolbar() });
 const projectController = createProjectController({
@@ -573,12 +581,6 @@ function panelInsertPrompt(text, { send = false } = {}) {
 
 function showToast(message, duration = 4000, { tone = '' } = {}) {
   showAgentToast(view, setIconButton, message, duration, { tone });
-}
-
-function blockManagedSend() {
-  if (!view.managed) return false;
-  showError(MANAGED_SEND_ERROR);
-  return true;
 }
 
 function showTurnError(message) {
@@ -2726,7 +2728,8 @@ function updateChrome() {
   const childActive = view.activeTab !== 'main' && !fileActive;
   const managed = managedSessionInfo(view.sessions, view.sessionId);
   view.managed = managed.managed;
-  const readonlyActive = view.activeTab !== 'main' || view.managed;
+  view.managedWorkUnitId = managed.workUnitId;
+  const readonlyActive = view.activeTab !== 'main';
   const createSessionView = showsCreateSessionView();
   document.body.classList.toggle('agent-file-tab-active', Boolean(fileActive));
   document.body.classList.toggle('agent-create-session-active', createSessionView);
@@ -2770,7 +2773,11 @@ function updateChrome() {
         : childActive
           ? '子会话 · 只读'
           : view.managed
-            ? 'Flow 托管 · 只读'
+            ? view.running
+              ? view.queuedPrompts?.length
+                ? `Flow 托管 · 运行中 · 已排队 ${view.queuedPrompts.length}`
+                : 'Flow 托管 · 运行中…'
+              : 'Flow 托管'
             : view.running
               ? view.cancelling
                 ? '停止中…'
@@ -2793,7 +2800,9 @@ function updateChrome() {
         : childActive
           ? '子会话为只读视图，切回主会话后可继续输入'
           : view.managed
-            ? '该会话由 flow 托管，请到 Flow 待办处理问题、审批与恢复'
+            ? view.running
+              ? '运行中：发送会进入待发送队列，可在队列中点击插话'
+              : '输入指令；Flow 问题/审批可在会话内处理'
             : view.running
               ? '运行中：发送会进入待发送队列，可在队列中点击插话'
               : '输入指令，Enter 发送，Shift+Enter 换行';
@@ -2803,6 +2812,7 @@ function updateChrome() {
   if (newSession) newSession.disabled = false;
   const managedBanner = byId('managed_banner');
   if (managedBanner) managedBanner.hidden = !view.managed || view.activeTab !== 'main';
+  flowRequestsPanel?.setContext(view.managedWorkUnitId, view.activeTab === 'main');
   updateHeaderControls();
   panelHost.setRegions(ensurePanelRegions());
   updateSidebarUsage();
@@ -5409,7 +5419,7 @@ function paintMessages(messages, childId = null, renderOptions = {}) {
     userAttachments: childId ? [] : view.userAttachments ?? [],
     messageOffset: childId ? 0 : view.mainMessagesOffset ?? 0,
     turnStats: childId ? [] : view.turnStats ?? [],
-    readOnly: Boolean(childId) || Boolean(view.managed),
+    readOnly: Boolean(childId),
     ...renderOptions,
   });
 }
@@ -7653,11 +7663,11 @@ function composerHasInput() {
 function updateSendButton() {
   const send = byId('send_button');
   if (!send) return;
-  const readonly = view.activeTab !== 'main' || view.managed;
+  const readonly = view.activeTab !== 'main';
   const hasInput = composerHasInput();
   const hasSelection = interactionSystem.hasPendingSelections(view.sessionId);
   const hasContent = hasInput || hasSelection;
-  const showStop = !readonly && !hasContent && Boolean(view.running);
+  const showStop = !readonly && !view.managed && !hasContent && Boolean(view.running);
   const action = showStop ? 'stop' : 'send';
   if (send.dataset.agentAction !== action) {
     send.dataset.agentAction = action;
@@ -7690,7 +7700,7 @@ function renderComposerToolbar() {
   const presetTitle = `Agent 预设：${presetLabel}`;
   ui.preset.title = presetTitle;
   ui.preset.setAttribute('aria-label', presetTitle);
-  const readonly = view.activeTab !== 'main' || view.managed;
+  const readonly = view.activeTab !== 'main';
   ui.attach.disabled = readonly;
   if (ui.at) ui.at.disabled = readonly;
   ui.preset.disabled = readonly || view.running;
@@ -8729,7 +8739,6 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
     showError('请先创建或选择会话');
     return;
   }
-  if (blockManagedSend()) return;
   const text = String(prompt ?? '').trim();
   const attachments = visible
     ? [...(queuedAttachments ?? view.pendingAttachments)]
@@ -8798,6 +8807,7 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
         size: attachment.size,
       })),
     };
+    if (view.sessionId) payload.session_id = view.sessionId;
     if (interactionResponses.length > 0) {
       payload.interaction_responses = interactionResponses;
     }
@@ -8811,6 +8821,15 @@ async function sendPrompt(prompt, { visible = true, queuedAttachments } = {}) {
     if (interactionResponses.length > 0) {
       const sessionId = view.sessionId || data.session_id;
       if (sessionId) interactionSystem.markAnswered(sessionId, interactionResponses);
+    }
+    if (data.flow_request) {
+      view.running = false;
+      view.turnStartedAt = null;
+      updateChrome();
+      updateSendButton();
+      flowRequestsPanel?.refresh();
+      if (visible) await refresh({ skipStatic: true }).catch(() => {});
+      return;
     }
     if (!view.sessionId && data.session_id) {
       view.sessionId = data.session_id;
@@ -8875,9 +8894,11 @@ async function steerQueuedPrompt(id) {
   appendUser(item.text, undefined, now, []);
   updateChrome();
   try {
+    const payload = { prompt: item.text, attachments: [], steer: true };
+    if (view.sessionId) payload.session_id = view.sessionId;
     await ui.invoke(
       'chat',
-      { prompt: item.text, attachments: [], steer: true },
+      payload,
       { timeoutMs: 30000 },
     );
     if (item.text) panelHost.notifyPrompt(item.text);
@@ -9602,7 +9623,6 @@ function bindEvents() {
   const refreshButton = byId('refresh_button');
 
   const submit = async () => {
-    if (blockManagedSend()) return;
     const value = input?.value ?? '';
     const hasSelection = interactionSystem.hasPendingSelections(view.sessionId);
     if (!value.trim() && view.pendingAttachments.length === 0 && !hasSelection) return;
@@ -9802,6 +9822,16 @@ ui.subscribe({
     refresh();
   },
 });
+
+function scheduleFlowRequestsPoll() {
+  window.setTimeout(() => {
+    if (view.managedWorkUnitId && view.activeTab === 'main') {
+      flowRequestsPanel?.refresh();
+    }
+    scheduleFlowRequestsPoll();
+  }, 2000);
+}
+scheduleFlowRequestsPoll();
 
 bindEvents();
 initTheme();

@@ -1,6 +1,4 @@
-// Agent 受管会话的只读判定与 WebXUI Flow 待办跳转（ADR-0189）。
-
-export const MANAGED_SEND_ERROR = "该会话由 flow 托管，请到 Flow 待办处理问题、审批与恢复";
+// Agent 受管会话判定与 WebXUI Flow 待办跳转（ADR-0189；只读约束已由 ADR-0217 放开）。
 
 /** 当前会话是否由 flow 托管；只读 sessions_list 已有投影。 */
 export function managedSessionInfo(sessions, sessionId) {

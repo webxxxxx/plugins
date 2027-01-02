@@ -15,6 +15,7 @@ pub(crate) struct ManagedTurnCompleted {
     pub error: Option<String>,
 }
 
+#[derive(Clone)]
 pub(crate) struct ManagedTurnRequest {
     pub session_id: SessionId,
     pub prompt: String,
@@ -43,6 +44,15 @@ impl AgentPlugin {
             .sessions
             .get(&session_id.to_string())
             .is_some_and(|entry| entry.managed.is_some())
+    }
+
+    /// 会话当前是否有模型回合在运行（含用户直接对话/插话）；
+    /// 托管 Worker 在启动自己的回合前等待它变为空闲。
+    pub(crate) fn managed_session_running(&self, session_id: SessionId) -> bool {
+        self.runtime.block_on(async {
+            let state = self.state.lock().await;
+            session_running(&state, session_id)
+        })
     }
 
     /// 启动一个受管 turn（不经过公开 chat 能力；调用方在 std 线程上用 runtime.block_on）。

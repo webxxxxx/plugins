@@ -102,7 +102,7 @@
 - 分段托管与步数检查点（#296，ADR-0201）：`managed_turn` 可选 `segments` 数组（每项是 prompt 变量覆盖对象）；Agent 用一个固定 prompt 模板逐项渲染，在同一 session/worktree 内按顺序为每个 segment 启动独立模型回合，`segment_index` 与已渲染 prompt 跨 Attempt 持久化（回答 Attempt 只带 `answers` 时仍能续当前票）。`max_model_steps` 只约束单个模型回合；达到上限后比较回合前后 git worktree 指纹（HEAD、`git diff HEAD --binary`、`git status --porcelain -z --untracked-files=all` 与未跟踪文件内容），有变化且该段自动续跑少于 4 次时以隐藏系统上下文继续，否则按 `turn_failed` 交回 flow recovery；没有 `segments` 时保持旧的单回合行为。
 - 分段开工确定性动作（#312，ADR-0216）：`segments[]` 可带 `on_start {tool, arguments}`；Agent 在每段模型回合前经 `host_client.call` 执行（`tool` 为 `<plugin>.<capability>`，拒绝 `svcd`/`flow`/`agent`/`mcp` 保留服务；`arguments` 必须是对象）。动作与 `segment_prompts` 对齐持久化为 `segment_starts`，回答 Attempt 从本地状态恢复；步数续跑、自动回答、审批重放不重复执行，恢复/重试 Attempt 在开始时重跑当前段（hook 必须幂等）；动作失败在模型回合前以 `segment_start_failed` 失败，不执行该段代码工作。
 
-- 受管会话前端只读（#278，ADR-0189；入口收口 #286/ADR-0191）：Agent 页面从当前会话行读取 `managed`，受管会话显示「Flow 托管 · 只读」，禁用输入区并把 question 卡片渲染为只读；header 的「打开 Flow 待办」调用 `POST /api/v1/plugins/webxui/ui-token` 后打开 `workbench.html?todo=1&workspace=<当前会话工作区>`（关闭待办后回 WebXUI 首页并打开对应项目）。直接 Agent 会话没有该标记，仍使用原有聊天/交互路径。
+- 托管会话直接交互（#313，ADR-0217；修订 #278/ADR-0189 的只读）：Agent 页面显示「Flow 托管 · 可直接交互」，允许直接对话与运行中 `steer` 插话；Worker 启动回合前等待会话空闲（lease lost / cancel 有确定收尾）。纯 question 待办沿用 question 卡片，回答经 `flow.requests.answer` 写回同一个 flow RequestGroup，不启动额外普通回合；含 approval 的待办组（含混合组）在会话内轻量「Flow 待办」面板整组提交；G1–G4 gate 与 recovery 仍通过「打开 Flow 待办」去 WebXUI。普通用户回合的 `approve` 照旧可用；`cancel` 仍拒绝托管会话。WebXUI 作为同一 RequestGroup 的另一入口无需改动。
 
 ## 能力
 

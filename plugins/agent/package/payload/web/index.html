@@ -16,6 +16,7 @@ try {
 } catch (error) {}
 </script>
 <link rel="stylesheet" href="agent.css">
+<link rel="stylesheet" href="agent-flow-requests.css">
 </head>
 <body>
 <div id="app">
@@ -47,14 +48,15 @@ try {
         <div data-agent-id="header_divider" role="separator" aria-orientation="horizontal"></div>
         <div data-agent-id="managed_banner" class="agent-managed-banner" role="status" hidden>
           <div class="agent-managed-banner-text">
-            <strong>Flow 托管 · 只读</strong>
-            <span>此会话由 flow 管理，请到 Flow 待办处理问题、审批与恢复。</span>
+            <strong>Flow 托管 · 可直接交互</strong>
+            <span>可直接在这里对话；问题和审批待办可在下方处理，G1–G4 门禁与恢复裁决仍可打开 Flow 待办。</span>
           </div>
           <button data-agent-id="managed_open_todo" type="button">打开 Flow 待办</button>
         </div>
         <div data-agent-id="messages_scroll">
           <div data-agent-id="messages"></div>
         </div>
+        <div data-agent-id="flow_requests" class="agent-flow-requests" hidden></div>
         <section data-agent-id="composer" aria-label="输入">
           <div data-agent-id="input_row">
             <label data-agent-id="prompt_input">

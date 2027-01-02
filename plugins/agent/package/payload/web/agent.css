@@ -2037,7 +2037,7 @@ html[data-theme="dark"] .agent-approval-meta { color: #b9a888; }
 html[data-theme="dark"] .agent-approval pre { background: rgba(255,255,255,.08); }
 html[data-theme="dark"] .agent-approval-actions button { border: 1px solid #2f3b4d; background: #111827; }
 
-/* Flow 受管会话只读提示（ADR-0189）。 */
+/* Flow 受管会话提示与交互入口（ADR-0189；直接交互见 ADR-0217）。 */
 .agent-managed-banner {
   display: flex;
   align-items: center;

@@ -20,6 +20,7 @@ const homeSources = {
   'agent-task-summary.js': fs.readFileSync(path.join(webDir, 'agent-task-summary.js'), 'utf8'),
   'agent-preset-tools.js': fs.readFileSync(path.join(webDir, 'agent-preset-tools.js'), 'utf8'),
   'agent-managed-session.js': fs.readFileSync(path.join(webDir, 'agent-managed-session.js'), 'utf8'),
+  'agent-flow-requests.js': fs.readFileSync(path.join(webDir, 'agent-flow-requests.js'), 'utf8'),
   'agent-toast.js': fs.readFileSync(path.join(webDir, 'agent-toast.js'), 'utf8'),
 };
 for (const id of [
@@ -27,7 +28,7 @@ for (const id of [
   'session_list', 'sidebar_footer', 'sidebar_divider', 'main', 'header', 'title_col',
   'session_title', 'status_text', 'header_actions', 'compact_button', 'refresh_button',
   'header_divider', 'messages_scroll', 'messages', 'composer', 'input_row', 'prompt_input',
-  'send_button', 'managed_banner', 'managed_open_todo',
+  'send_button', 'managed_banner', 'managed_open_todo', 'flow_requests',
 ]) {
   assert.ok(homeHtml.includes(`data-agent-id="${id}"`), `index.html 缺少首页钩子 ${id}`);
 }
@@ -57,7 +58,7 @@ function findBrowser() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings, sessionNew, uploadError, presetToolOptions }) {
+function makeStub({ state, filePreview, filePreviewError, subagentChildren, backgroundTasks, jobsOutput, status, presets, historyOlder, historyOlderDelay, historyTurns, fileSuggest, slashSuggestions, sessionSearch, mcpList, extensions, preferences, chatError, panelToken, panelTokenError, sessionView, projectsList, directoryListings, sessionNew, uploadError, presetToolOptions, flowRequests }) {
   const sessionSearchValue = sessionSearch ?? null;
   const presetToolOptionsValue = presetToolOptions ?? {
     ok: true,
@@ -164,7 +165,8 @@ const status = ${JSON.stringify(status ?? null)};
 const presets = ${JSON.stringify(presets ?? null)};
 const presetToolOptionsValue = ${JSON.stringify(presetToolOptionsValue)};
 const historyOlder = ${JSON.stringify(historyOlder ?? null)};
-const historyOlderDelay = ${JSON.stringify(historyOlderDelay ?? 0)};
+  const historyOlderDelay = ${JSON.stringify(historyOlderDelay ?? 0)};
+const flowRequestsValue = ${JSON.stringify(flowRequests ?? [])};
 const fileSuggest = ${JSON.stringify(fileSuggest ?? null)};
 const slashSuggestions = ${JSON.stringify(slashSuggestions ?? null)};
 const filePreviewError = ${JSON.stringify(filePreviewError ?? null)};
@@ -471,6 +473,16 @@ export function pluginUI() {
       }
       if (path === '/api/v1/plugins/webxui/ui-token' && init.method === 'POST') {
         return { token: 'flow-token', url: '/plugin-ui/webxui/flow-token/', expiresIn: 3600 };
+      }
+      if (path.startsWith('/api/v1/flow/requests?')) {
+        return { requests: flowRequestsValue };
+      }
+      if (path === '/api/v1/flow/requests/answer' && init.method === 'POST') {
+        globalThis.__flowAnswerBodies = [
+          ...(globalThis.__flowAnswerBodies ?? []),
+          JSON.parse(init.body),
+        ];
+        return { ok: true };
       }
       throw new Error('unexpected hostRequest: ' + path);
     },
@@ -860,24 +872,125 @@ await runCheck(
     };
     document.querySelector('[data-agent-id="managed_open_todo"]')?.click();
     await new Promise((r) => setTimeout(r, 300));
-    body.dataset.managed = String(
-      Boolean(banner) &&
+    const statusText =
+      document.querySelector('[data-agent-id="status_text"]')?.textContent ?? '';
+    const flowPanel = document.querySelector('[data-agent-id="flow_requests"]');
+    const managed = Boolean(banner) &&
         !banner.hidden &&
-        input?.disabled === true &&
-        send?.disabled === true &&
-        question?.classList.contains('is-readonly') &&
-        option?.disabled === true &&
-        document.querySelector('[data-agent-id="status_text"]')?.textContent.includes('Flow 托管 · 只读'),
+        input?.disabled === false &&
+        send?.disabled === false &&
+        question &&
+        !question.classList.contains('is-readonly') &&
+        option?.disabled === false &&
+        statusText.includes('Flow 托管') &&
+        !statusText.includes('只读') &&
+        flowPanel?.hidden === true;
+    body.dataset.managed = String(managed);
+    send?.click();
+    await new Promise((r) => setTimeout(r, 250));
+    const chatCall = (globalThis.__pluginArgs ?? [])
+      .filter((call) => call.name === 'chat')
+      .at(-1);
+    body.dataset.direct = String(
+      chatCall?.args?.session_id === 'session-1' &&
+        chatCall?.args?.prompt === '绕过 flow',
     );
     body.dataset.flowlink = String(
       opened?.location?.href ===
         location.origin + '/plugin-ui/webxui/flow-token/workbench.html?todo=1&workspace=D%3A%5Cwork%5CDeckCraft',
     );
   }, 1600);`,
-  { managed: 'true', flowlink: 'true' },
+  { managed: 'true', flowlink: 'true', direct: 'true' },
   5000,
 );
-console.log('ui-dom managed session read-only test passed');
+console.log('ui-dom managed session direct interaction test passed');
+
+const stateManagedApproval = { ...stateManaged, running: false };
+const flowApprovalRows = [
+  {
+    id: 'req-q1',
+    group_id: 'group-1',
+    kind: 'question',
+    title: '选择部署方式',
+    description: '要部署到哪里？\n\n选项：\n- docker: Docker 部署\n- native: 原生二进制',
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        selected: {
+          type: 'array',
+          maxItems: 1,
+          default: ['docker'],
+          items: { type: 'string', enum: ['docker', 'native'] },
+        },
+        freeText: { type: 'string' },
+      },
+    },
+  },
+  {
+    id: 'req-a1',
+    group_id: 'group-1',
+    kind: 'approval',
+    title: '批准工具调用：exec',
+    description: '工具：exec',
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['decision'],
+      properties: {
+        decision: { type: 'string', enum: ['approve', 'deny'] },
+        remember: { type: 'boolean' },
+        note: { type: 'string' },
+      },
+    },
+  },
+  {
+    id: 'req-g1',
+    group_id: 'group-gate',
+    kind: 'gate',
+    title: 'G1 人工门',
+    schema: {
+      type: 'object',
+      properties: { decision: { type: 'string', enum: ['approve', 'deny'] } },
+    },
+  },
+];
+await runCheck(
+  browser,
+  makeStub({ state: stateManagedApproval, flowRequests: flowApprovalRows }),
+  `setTimeout(async () => {
+    const body = document.body;
+    const node = document.querySelector('[data-agent-id="flow_requests"]');
+    const cards = node ? [...node.querySelectorAll('.agent-flow-request')] : [];
+    const card = cards[0];
+    const approve = card?.querySelector('input[type="radio"][value="approve"]');
+    const questionOption = card?.querySelector('input[type="radio"][value="docker"]');
+    const hasGate = node?.textContent?.includes('G1 人工门') ?? false;
+    body.dataset.panel = String(
+      Boolean(node) &&
+        !node.hidden &&
+        cards.length === 1 &&
+        Boolean(approve) &&
+        Boolean(questionOption) &&
+        questionOption.checked &&
+        !hasGate,
+    );
+    approve?.click();
+    await new Promise((r) => setTimeout(r, 50));
+    card?.querySelector('.agent-flow-submit')?.click();
+    await new Promise((r) => setTimeout(r, 500));
+    const answerBody = globalThis.__flowAnswerBodies?.[0];
+    body.dataset.answer = String(
+      answerBody?.group_id === 'group-1' &&
+        answerBody?.answers?.['req-q1']?.selected?.[0] === 'docker' &&
+        answerBody?.answers?.['req-a1']?.decision === 'approve' &&
+        String(answerBody?.submission_id ?? '').startsWith('agent-ui-group-1-'),
+    );
+  }, 1800);`,
+  { panel: 'true', answer: 'true' },
+  6000,
+);
+console.log('ui-dom managed flow approval panel test passed');
 
 await runCheck(
   browser,

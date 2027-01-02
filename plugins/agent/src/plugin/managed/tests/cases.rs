@@ -2,9 +2,10 @@
 
 use super::support::*;
 use crate::plugin::managed::*;
+use crate::plugin::managed::state::PendingRequest;
 use crate::plugin::*;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::process::Command;
 use std::time::Duration;
@@ -1084,7 +1085,7 @@ fn model_requests_len(model: &BlockingModel) -> usize {
 }
 
 #[test]
-fn managed_session_stays_background_and_blocks_direct_chat() {
+fn managed_session_stays_background_and_accepts_direct_chat() {
     let temp = tempfile::tempdir().expect("tempdir");
     let model = start_model(move |_index, _request| text_sse("done"));
     let flow = FakeFlow::new(2);
@@ -1118,13 +1119,31 @@ fn managed_session_stays_background_and_blocks_direct_chat() {
     assert_eq!(row["managed"], json!(true));
     assert_eq!(row["managed_work_unit_id"], json!(unit));
 
-    let blocked = call_text(
+    // ADR-0217：托管会话开放直接对话；worker 仍在用户 active 会话之外。
+    let direct = call_json(
         &env.plugin,
         "chat",
-        &json!({"session_id": managed_session, "prompt": "绕过 flow"}),
-    )
-    .expect_err("direct chat to managed session must be blocked");
-    assert!(blocked.contains("flow 托管会话"), "{blocked}");
+        &json!({"session_id": managed_session, "prompt": "直接对话"}),
+    );
+    assert_eq!(direct["accepted"], json!(true));
+    assert_eq!(direct["session_id"], json!(managed_session));
+    wait_until("direct chat to managed session reaches model", || {
+        model_requests(&model).len() >= 2
+    });
+    wait_until("direct chat to managed session finishes", || {
+        call_json(
+            &env.plugin,
+            "session_view",
+            &json!({"session_id": managed_session}),
+        )["running"]
+            == json!(false)
+    });
+    let still_active = call_json(&env.plugin, "state", &json!({}));
+    assert_eq!(
+        still_active["session_id"],
+        json!(active_id),
+        "托管会话直接对话不得切换用户 active 会话"
+    );
     let cancelled = call_text(
         &env.plugin,
         "cancel",
@@ -1141,8 +1160,507 @@ fn managed_session_stays_background_and_blocks_direct_chat() {
     );
     assert_eq!(chat["accepted"], json!(true));
     wait_until("direct chat accepted by model", || {
+        model_requests(&model).len() >= 3
+    });
+}
+
+#[test]
+fn managed_question_answer_from_session_ui_reaches_the_same_flow_group() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let question = question_text(
+        "deploy-mode",
+        "选择部署方式",
+        &[("a", "Docker 部署"), ("b", "原生二进制")],
+        Some(&["a"]),
+    );
+    let model = start_model(move |_index, request| {
+        let (role, content) = last_message(request);
+        if role == "tool" || content.contains("[交互选择]") {
+            return text_sse("done");
+        }
+        text_sse(&question)
+    });
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n任务：{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let input = with(
+        json!({
+            "stage": "triage",
+            "policy": {
+                "version": 1,
+                "gates": {"G1": false},
+                "questions": {"stages": ["development"], "mode": "recommended"},
+                "tools": {"auto_approve": false}
+            }
+        }),
+        base_input(&prompt, "UI-QUESTION"),
+    );
+    let (unit, _) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    wait_until("unit waiting for question", || {
+        env.flow.unit_state(&unit) == "waiting"
+    });
+    let group = env.flow.open_group(&unit).expect("open group");
+    assert_eq!(group.kind, "question");
+    let session = managed_session_id(&env, &unit).expect("managed session");
+    let stored = env
+        .plugin
+        .managed
+        .unit_snapshot(&unit)
+        .expect("unit state");
+    let pending = stored.pending.expect("pending mapping");
+    let (request_id, interaction_id, source_message_index) = pending
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            PendingRequest::Question {
+                request_id,
+                interaction_id,
+                source_message_index,
+            } => Some((
+                request_id.clone(),
+                interaction_id.clone(),
+                *source_message_index,
+            )),
+            _ => None,
+        })
+        .expect("pending question");
+    assert_eq!(request_id, group.requests[0]);
+    let answer_response = json!([{
+        "kind": "question",
+        "interactionId": interaction_id,
+        "sourceMessageIndex": source_message_index,
+        "selected": ["b"]
+    }]);
+    let with_text = call_text(
+        &env.plugin,
+        "chat",
+        &json!({
+            "session_id": session,
+            "prompt": "同时在输入框说一句话",
+            "interaction_responses": answer_response
+        }),
+    )
+    .expect_err("flow 答案不能和输入框文字一起提交");
+    assert!(with_text.contains("清空输入框"), "{with_text}");
+    assert!(env.flow.open_group(&unit).is_some());
+
+    let answered = call_json(
+        &env.plugin,
+        "chat",
+        &json!({
+            "session_id": session,
+            "prompt": "",
+            "interaction_responses": answer_response
+        }),
+    );
+    assert_eq!(answered["answered"], json!(true));
+    assert_eq!(answered["flow_request"], json!(true));
+    wait_until("unit completed after session UI answer", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    assert!(
+        env.flow.open_group(&unit).is_none(),
+        "Flow RequestGroup 应因 Agent 会话提交而 resolved"
+    );
+    let request = env.flow.request(&unit, &request_id);
+    assert_eq!(request.state, "resolved");
+    assert_eq!(
+        request.answer,
+        Some(json!({"selected": ["b"], "freeText": ""}))
+    );
+    let calls = env.host_calls.lock().expect("host calls");
+    let flow_answers: Vec<_> = calls
+        .iter()
+        .filter(|call| call["service"] == "flow" && call["capability"] == "requests.answer")
+        .cloned()
+        .collect();
+    assert_eq!(flow_answers.len(), 1, "{flow_answers:?}");
+    assert_eq!(flow_answers[0]["arguments"]["group_id"], json!(group.id));
+    let submission = flow_answers[0]["arguments"]["submission_id"]
+        .as_str()
+        .expect("submission id");
+    assert!(submission.starts_with("agent-ui-"), "{submission}");
+    assert_eq!(
+        flow_answers[0]["arguments"]["answers"][request_id.as_str()]["selected"],
+        json!(["b"])
+    );
+    assert_eq!(
+        model_requests(&model).len(),
+        2,
+        "会话内回答 flow 问题不应额外起普通模型回合"
+    );
+    assert_eq!(
+        managed_session_id(&env, &unit).as_deref(),
+        Some(session.as_str())
+    );
+}
+
+#[test]
+fn mixed_question_approval_group_rejects_question_card_only_submission() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let question = question_text(
+        "ask-mixed",
+        "选择方式",
+        &[("a", "方式 A"), ("b", "方式 B")],
+        Some(&["a"]),
+    );
+    let exec_args = exec_tool_arguments();
+    let model = start_model(move |_index, request| {
+        let (role, content) = last_message(request);
+        if role == "tool"
+            || content.contains("[交互选择]")
+            || content.contains("[审批结果]")
+        {
+            return text_sse("done");
+        }
+        if content.contains("MIXED-QUESTION-APPROVAL") {
+            return sse_chunks(&[
+                json!({"choices": [{"index": 0, "delta": {
+                    "role": "assistant",
+                    "content": question,
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "call_mixed",
+                        "type": "function",
+                        "function": {"name": "exec", "arguments": exec_args.clone()}
+                    }]
+                }}]}),
+                json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}),
+                json!({"choices": [], "usage": {
+                    "prompt_tokens": 4, "completion_tokens": 5, "total_tokens": 9
+                }}),
+            ]);
+        }
+        text_sse("done")
+    });
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n任务：{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let input = with(
+        json!({
+            "stage": "triage",
+            "policy": {
+                "version": 1,
+                "gates": {"G1": false},
+                "questions": {"stages": ["development"], "mode": "recommended"},
+                "tools": {"auto_approve": false}
+            }
+        }),
+        base_input(&prompt, "MIXED-QUESTION-APPROVAL"),
+    );
+    let (unit, _) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    wait_until("mixed group waiting", || {
+        env.flow.unit_state(&unit) == "waiting"
+    });
+    let group = env.flow.open_group(&unit).expect("open group");
+    assert_eq!(group.kind, "approval");
+    let mut kinds: Vec<_> = group
+        .requests
+        .iter()
+        .map(|request| env.flow.request(&unit, request).kind)
+        .collect();
+    kinds.sort();
+    assert_eq!(kinds, vec!["approval".to_string(), "question".to_string()]);
+    let stored = env
+        .plugin
+        .managed
+        .unit_snapshot(&unit)
+        .expect("unit state");
+    let pending = stored.pending.expect("pending mapping");
+    let (interaction_id, source_message_index) = pending
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            PendingRequest::Question {
+                interaction_id,
+                source_message_index,
+                ..
+            } => Some((interaction_id.clone(), *source_message_index)),
+            _ => None,
+        })
+        .expect("pending question");
+    let session = managed_session_id(&env, &unit).expect("managed session");
+    let rejected = call_text(
+        &env.plugin,
+        "chat",
+        &json!({
+            "session_id": session,
+            "prompt": "",
+            "interaction_responses": [{
+                "kind": "question",
+                "interactionId": interaction_id,
+                "sourceMessageIndex": source_message_index,
+                "selected": ["b"]
+            }]
+        }),
+    )
+    .expect_err("混合组不能从问题卡片只提交问题");
+    assert!(rejected.contains("包含审批或门禁"), "{rejected}");
+    assert!(
+        env.flow.open_group(&unit).is_some(),
+        "被拒绝的提交不能改变 Flow RequestGroup"
+    );
+
+    let mut answers = serde_json::Map::new();
+    for request_id in &group.requests {
+        let request = env.flow.request(&unit, request_id);
+        answers.insert(
+            request_id.clone(),
+            match request.kind.as_str() {
+                "question" => json!({"selected": ["b"]}),
+                "approval" => json!({"decision": "approve", "remember": false}),
+                other => panic!("unexpected kind {other}"),
+            },
+        );
+    }
+    env.flow
+        .answer_group(&group.id, "mixed-whole", Value::Object(answers))
+        .expect("whole group answer accepted");
+    wait_until("mixed unit completed", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+}
+
+#[test]
+fn managed_session_accepts_steer_while_flow_turn_runs() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_blocking_model();
+    let flow = FakeFlow::new(1);
+    flow.set_timing(3000, 60);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let (unit, _) = env.flow.add_unit(base_input(&prompt, "STEER-TASK"));
+    env.plugin.start_managed_worker();
+    wait_until("flow turn running at model", || model.arrived() == 1);
+    let session = managed_session_id(&env, &unit).expect("managed session");
+    let steered = call_json(
+        &env.plugin,
+        "chat",
+        &json!({
+            "session_id": session,
+            "prompt": "插话内容",
+            "steer": true
+        }),
+    );
+    assert_eq!(steered["steered"], json!(true));
+    assert_eq!(steered["session_id"], json!(session));
+    sleep_ms(150);
+    assert_eq!(model.arrived(), 1, "插话不能另起并行模型请求");
+    model.release();
+    wait_until("flow unit completed after steer", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    assert_eq!(env.flow.attempt_count(&unit), 1);
+    let requests = model.requests.lock().expect("requests").clone();
+    assert_eq!(requests.len(), 2, "插话应在同一回合的下一个模型步骤并入");
+    assert!(
+        requests[1].contains("插话内容"),
+        "第二个模型请求应包含插话内容"
+    );
+}
+
+#[test]
+fn managed_worker_waits_for_direct_user_turn_before_starting_next_attempt() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let question = question_text(
+        "wait-session",
+        "先回答再继续",
+        &[("a", "继续"), ("b", "再想想")],
+        Some(&["a"]),
+    );
+    let released = Arc::new(AtomicBool::new(false));
+    let released_for_model = Arc::clone(&released);
+    let model = start_model(move |_index, request| {
+        let (role, content) = last_message(request);
+        if content.contains("USER-BLOCK") {
+            while !released_for_model.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            return text_sse("user-done");
+        }
+        if content.contains("[交互选择]") {
+            return text_sse("resumed-done");
+        }
+        if role == "user" && content.contains("WAIT-SESSION") {
+            return text_sse(&question);
+        }
+        text_sse("unexpected")
+    });
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n任务：{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let input = with(
+        json!({
+            "stage": "triage",
+            "policy": {
+                "version": 1,
+                "gates": {"G1": false},
+                "questions": {"stages": ["development"], "mode": "recommended"},
+                "tools": {"auto_approve": false}
+            }
+        }),
+        base_input(&prompt, "WAIT-SESSION"),
+    );
+    let (unit, _) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    wait_until("flow question waits", || {
+        env.flow.unit_state(&unit) == "waiting"
+    });
+    let group = env.flow.open_group(&unit).expect("open group");
+    let session = managed_session_id(&env, &unit).expect("managed session");
+    let stored = env
+        .plugin
+        .managed
+        .unit_snapshot(&unit)
+        .expect("unit state");
+    let pending = stored.pending.expect("pending mapping");
+    let (interaction_id, source_message_index) = pending
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            PendingRequest::Question {
+                interaction_id,
+                source_message_index,
+                ..
+            } => Some((interaction_id.clone(), *source_message_index)),
+            _ => None,
+        })
+        .expect("pending question");
+
+    let user_turn = call_json(
+        &env.plugin,
+        "chat",
+        &json!({"session_id": session, "prompt": "USER-BLOCK"}),
+    );
+    assert_eq!(user_turn["accepted"], json!(true));
+    wait_until("direct user turn blocks at model", || {
         model_requests(&model).len() >= 2
     });
+    let answered = call_json(
+        &env.plugin,
+        "chat",
+        &json!({
+            "session_id": session,
+            "prompt": "",
+            "interaction_responses": [{
+                "kind": "question",
+                "interactionId": interaction_id,
+                "sourceMessageIndex": source_message_index,
+                "selected": ["a"]
+            }]
+        }),
+    );
+    assert_eq!(answered["flow_request"], json!(true));
+    wait_until("answer creates and claims the next flow attempt", || {
+        env.flow.attempt_count(&unit) >= 2
+    });
+    sleep_ms(250);
+    assert_eq!(
+        model_requests(&model).len(),
+        2,
+        "用户回合仍在运行时，flow 的下一个 Attempt 必须等待会话空闲"
+    );
+    assert!(
+        env.flow.unit_state(&unit) != "completed",
+        "等待中的 Attempt 不能提前完成"
+    );
+
+    released.store(true, Ordering::Release);
+    wait_until("unit completed after user turn releases session", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let requests = model_requests(&model);
+    assert_eq!(requests.len(), 3, "用户回合完成后 flow Attempt 才启动模型回合");
+    assert!(requests[2].contains("[交互选择]"));
+    let output = env.flow.unit(&unit).output.expect("flow output");
+    assert_eq!(output["text"], json!("resumed-done"));
+    assert!(env.flow.open_group(&unit).is_none());
+    assert_eq!(env.flow.unit(&unit).attempts.len(), 2);
+    let _ = group;
+}
+
+#[test]
+fn direct_user_turn_in_managed_session_can_use_normal_approval_bridge() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let exec_args = exec_tool_arguments();
+    let model = start_model(move |_index, request| {
+        let (role, content) = last_message(request);
+        if role == "tool" {
+            return text_sse("tool-finished");
+        }
+        if content.contains("USER-APPROVAL") {
+            return tool_call_sse("call_user_exec", "exec", &exec_args);
+        }
+        text_sse("flow-done")
+    });
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let (unit, _) = env.flow.add_unit(base_input(&prompt, "FLOW-DONE"));
+    env.plugin.start_managed_worker();
+    wait_until("flow unit completed first", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let session = managed_session_id(&env, &unit).expect("managed session");
+    let started = call_json(
+        &env.plugin,
+        "chat",
+        &json!({"session_id": session, "prompt": "USER-APPROVAL"}),
+    );
+    assert_eq!(started["accepted"], json!(true));
+    let mut tool_call_id = None;
+    wait_until("direct user turn requests approval", || {
+        let pending = call_json(
+            &env.plugin,
+            "pending_approvals",
+            &json!({"session_id": session}),
+        );
+        tool_call_id = pending["pending_approvals"][0]["tool_call_id"]
+            .as_str()
+            .map(str::to_string);
+        tool_call_id.is_some()
+    });
+    let approved = call_json(
+        &env.plugin,
+        "approve",
+        &json!({
+            "session_id": session,
+            "tool_call_id": tool_call_id.expect("pending approval id"),
+            "decision": "approve",
+            "remember": false
+        }),
+    );
+    assert_eq!(approved["ok"], json!(true));
+    wait_until("direct approval turn finishes", || {
+        model_requests(&model).len() >= 3
+            && call_json(
+                &env.plugin,
+                "session_view",
+                &json!({"session_id": session}),
+            )["running"]
+                == json!(false)
+    });
+    let requests = model_requests(&model);
+    let (role, content) = last_message(&requests[2]);
+    assert_eq!(role, "tool");
+    assert!(
+        content.contains("hi"),
+        "审批后工具应实际执行，模型应看到工具结果：{content}"
+    );
+    let calls = env.host_calls.lock().expect("host calls");
+    assert!(
+        calls.iter().all(|call| {
+            !(call["service"] == "flow" && call["capability"] == "requests.answer")
+        }),
+        "普通用户回合审批不能写回 flow：{calls:?}"
+    );
 }
 
 #[test]
