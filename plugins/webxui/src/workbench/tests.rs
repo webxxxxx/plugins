@@ -556,9 +556,21 @@ impl FlowHost for FakeHost {
         Ok(json!({ "accepted": true }))
     }
 
-    fn list_runs(&self, _arguments: Value) -> Result<Value, String> {
+    fn list_runs(&self, arguments: Value) -> Result<Value, String> {
         self.calls.lock().unwrap().push("list_runs".to_string());
-        Ok(Value::Array(self.runs.lock().unwrap().clone()))
+        let flow = arguments.get("flow").and_then(Value::as_str);
+        let runs = self.runs.lock().unwrap().clone();
+        let filtered = runs
+            .into_iter()
+            .filter(|run| {
+                flow.is_none_or(|flow| {
+                    run.get("flow")
+                        .and_then(Value::as_str)
+                        .is_none_or(|run_flow| run_flow == flow)
+                })
+            })
+            .collect();
+        Ok(Value::Array(filtered))
     }
 
     fn get_run(&self, arguments: Value) -> Result<Value, String> {
@@ -3866,4 +3878,541 @@ fn delivery_flow_definition_is_acyclic_bound_and_has_stage_gates() {
         }),
         "dev_commit must continue to integrate"
     );
+}
+
+struct BugfixFixture {
+    paths: TestPaths,
+    wb: Workbench,
+    host: FakeHost,
+    agent: Arc<FakeAgent>,
+    tracker: Arc<FakeTracker>,
+    workspace: PathBuf,
+    requirement_id: String,
+    effort: String,
+    ticket_id: String,
+}
+
+fn bugfix_snapshot(
+    effort: &str,
+    tickets: &[(u64, &str, &str, &[u64], Option<&str>)],
+    bug_index: usize,
+) -> Value {
+    let mut snapshot = deck_snapshot(effort, Some("# spec"), tickets);
+    snapshot["efforts"][0]["issues"][bug_index]["labels"] =
+        json!(["bug", "needs-triage"]);
+    snapshot["efforts"][0]["issues"][bug_index]["type"] = json!("bug");
+    snapshot
+}
+
+fn bugfix_fixture() -> BugfixFixture {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::default());
+    let agent = Arc::new(FakeAgent::default());
+    let agent_host: Arc<dyn super::agent_host::AgentHost> = agent.clone();
+    let tracker_host: Arc<dyn TrackerHost> = tracker.clone();
+    let wb = Workbench::with_agent_tracker(&paths, agent_host, tracker_host);
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({
+            "project_id": "p1",
+            "body": "修复缺陷",
+            "start_flow": true
+        }),
+    );
+    let requirement_id = created["requirement"]["id"]
+        .as_str()
+        .expect("requirement id")
+        .to_string();
+    let effort = created["delivery"]["effort"]
+        .as_str()
+        .expect("effort")
+        .to_string();
+    tracker.set_snapshot(bugfix_snapshot(
+        &effort,
+        &[(9, "安装后启动失败", "todo", &[], None)],
+        0,
+    ));
+    BugfixFixture {
+        paths,
+        wb,
+        host,
+        agent,
+        tracker,
+        workspace,
+        requirement_id,
+        effort,
+        ticket_id: "9".to_string(),
+    }
+}
+
+fn push_active_run(fixture: &BugfixFixture, flow: &str, run_id: &str, input: Value) {
+    let run = json!({
+        "run_id": run_id,
+        "status": "parked",
+        "flow": flow,
+        "input": input,
+    });
+    fixture.host.runs.lock().unwrap().push(run.clone());
+    fixture
+        .host
+        .run_views
+        .lock()
+        .unwrap()
+        .insert(run_id.to_string(), run);
+}
+
+fn bugfix_start_args(fixture: &BugfixFixture) -> Value {
+    json!({
+        "project_id": "p1",
+        "effort": fixture.effort.as_str(),
+        "ticket_id": fixture.ticket_id.as_str(),
+    })
+}
+
+impl BugfixFixture {
+    fn cleanup(self) {
+        let _ = fs::remove_dir_all(&self.workspace);
+        let _ = fs::remove_dir_all(&self.paths.data);
+    }
+}
+
+#[test]
+fn bugfix_start_ignores_completed_requirement() {
+    let fixture = bugfix_fixture();
+    let input = json!({
+        "project_id": "p1",
+        "requirement_id": fixture.requirement_id.as_str(),
+    });
+    let run = json!({
+        "run_id": "run-completed",
+        "status": "succeeded",
+        "flow": "webxui.workbench.delivery",
+        "input": input,
+    });
+    fixture.host.runs.lock().unwrap().push(run.clone());
+    fixture
+        .host
+        .run_views
+        .lock()
+        .unwrap()
+        .insert("run-completed".to_string(), run);
+    let listed = call_ok(
+        &fixture.wb,
+        &fixture.host,
+        "wb_requirements_list",
+        json!({"project_id": "p1"}),
+    );
+    assert_eq!(listed["requirements"][0]["status"], json!("completed"));
+
+    let opens_before = fixture.agent.calls_named("project_open").len();
+    let started = call_ok(
+        &fixture.wb,
+        &fixture.host,
+        "wb_bugfix_start",
+        bugfix_start_args(&fixture),
+    );
+    assert_eq!(started["started"], json!(true), "{started}");
+    assert_eq!(started["flow"], json!("webxui.workbench.bugfix"));
+    assert_eq!(
+        started["requirement_id"],
+        json!(fixture.requirement_id.as_str())
+    );
+    let start = fixture
+        .host
+        .starts
+        .lock()
+        .unwrap()
+        .last()
+        .cloned()
+        .expect("bugfix start");
+    assert_eq!(start["flow"], json!("webxui.workbench.bugfix"));
+    assert_eq!(start["input"]["project_id"], json!("p1"));
+    assert_eq!(start["input"]["ticket_id"], json!("9"));
+    assert_eq!(start["input"]["ticket_title"], json!("安装后启动失败"));
+    assert_eq!(start["input"]["effort"], json!(fixture.effort.as_str()));
+    assert_eq!(
+        start["input"]["workspace"],
+        json!(fixture.workspace.to_string_lossy().to_string())
+    );
+    assert_eq!(
+        fixture.agent.calls_named("project_open").len(),
+        opens_before + 1
+    );
+    fixture.cleanup();
+}
+
+#[test]
+fn bugfix_start_only_accepts_open_bugs() {
+    let non_bug = bugfix_fixture();
+    non_bug.tracker.set_snapshot(deck_snapshot(
+        &non_bug.effort,
+        Some("# spec"),
+        &[(8, "普通实施票", "todo", &[], None)],
+    ));
+    let error = call_err(
+        &non_bug.wb,
+        &non_bug.host,
+        "wb_bugfix_start",
+        json!({
+            "project_id": "p1",
+            "effort": non_bug.effort.as_str(),
+            "ticket_id": "8",
+        }),
+    );
+    assert!(error.contains("只有缺陷票"), "{error}");
+    non_bug.cleanup();
+
+    let done = bugfix_fixture();
+    done.tracker.set_snapshot(bugfix_snapshot(
+        &done.effort,
+        &[(9, "已完成缺陷", "done", &[], None)],
+        0,
+    ));
+    let error = call_err(
+        &done.wb,
+        &done.host,
+        "wb_bugfix_start",
+        json!({
+            "project_id": "p1",
+            "effort": done.effort.as_str(),
+            "ticket_id": "9",
+        }),
+    );
+    assert!(error.contains("已完成"), "{error}");
+    done.cleanup();
+}
+
+#[test]
+fn bugfix_start_honors_ticket_blockers() {
+    let fixture = bugfix_fixture();
+    fixture.tracker.set_snapshot(bugfix_snapshot(
+        &fixture.effort,
+        &[
+            (9, "被阻塞缺陷", "todo", &[10], None),
+            (10, "阻塞票", "todo", &[], None),
+        ],
+        0,
+    ));
+    let error = call_err(
+        &fixture.wb,
+        &fixture.host,
+        "wb_bugfix_start",
+        bugfix_start_args(&fixture),
+    );
+    assert!(error.contains("被未完成票据阻塞"), "{error}");
+    assert!(error.contains("10"), "{error}");
+    fixture.cleanup();
+}
+
+#[test]
+fn bugfix_start_is_idempotent_for_active_ticket() {
+    let fixture = bugfix_fixture();
+    let started = call_ok(
+        &fixture.wb,
+        &fixture.host,
+        "wb_bugfix_start",
+        bugfix_start_args(&fixture),
+    );
+    assert_eq!(started["started"], json!(true), "{started}");
+    let starts = fixture.host.starts.lock().unwrap().len();
+    push_active_run(
+        &fixture,
+        "webxui.workbench.bugfix",
+        "run-bugfix-active",
+        json!({
+            "project_id": "p1",
+            "requirement_id": fixture.requirement_id.as_str(),
+            "effort": fixture.effort.as_str(),
+            "ticket_id": fixture.ticket_id.as_str(),
+        }),
+    );
+    let active = call_ok(
+        &fixture.wb,
+        &fixture.host,
+        "wb_bugfix_start",
+        bugfix_start_args(&fixture),
+    );
+    assert_eq!(active["started"], json!(false), "{active}");
+    assert_eq!(active["reason"], json!("active_run"));
+    assert_eq!(active["run"]["run_id"], json!("run-bugfix-active"));
+    assert_eq!(fixture.host.starts.lock().unwrap().len(), starts);
+    fixture.cleanup();
+}
+
+#[test]
+fn bugfix_start_reports_project_busy_for_other_bugfix_run() {
+    let fixture = bugfix_fixture();
+    push_active_run(
+        &fixture,
+        "webxui.workbench.bugfix",
+        "run-bugfix-other",
+        json!({
+            "project_id": "p1",
+            "requirement_id": fixture.requirement_id.as_str(),
+            "effort": fixture.effort.as_str(),
+            "ticket_id": "other",
+        }),
+    );
+    let busy = call_ok(
+        &fixture.wb,
+        &fixture.host,
+        "wb_bugfix_start",
+        bugfix_start_args(&fixture),
+    );
+    assert_eq!(busy["started"], json!(false), "{busy}");
+    assert_eq!(busy["reason"], json!("project_busy"));
+    assert_eq!(busy["run"]["run_id"], json!("run-bugfix-other"));
+    fixture.cleanup();
+}
+
+#[test]
+fn bugfix_start_reports_active_delivery_run() {
+    let fixture = bugfix_fixture();
+    push_active_run(
+        &fixture,
+        "webxui.workbench.delivery",
+        "run-delivery-active",
+        json!({
+            "project_id": "p1",
+            "requirement_id": fixture.requirement_id.as_str(),
+            "effort": fixture.effort.as_str(),
+        }),
+    );
+    let busy = call_ok(
+        &fixture.wb,
+        &fixture.host,
+        "wb_bugfix_start",
+        bugfix_start_args(&fixture),
+    );
+    assert_eq!(busy["started"], json!(false), "{busy}");
+    assert_eq!(busy["reason"], json!("active_delivery_run"));
+    assert_eq!(busy["run"]["run_id"], json!("run-delivery-active"));
+    fixture.cleanup();
+}
+
+#[test]
+fn tickets_list_annotates_active_bugfix_run() {
+    let fixture = bugfix_fixture();
+    push_active_run(
+        &fixture,
+        "webxui.workbench.bugfix",
+        "run-bugfix-active",
+        json!({
+            "project_id": "p1",
+            "requirement_id": fixture.requirement_id.as_str(),
+            "effort": fixture.effort.as_str(),
+            "ticket_id": fixture.ticket_id.as_str(),
+        }),
+    );
+    let listed = call_ok(
+        &fixture.wb,
+        &fixture.host,
+        "wb_tickets_list",
+        json!({"project_id": "p1"}),
+    );
+    let bug = listed["tickets"]
+        .as_array()
+        .expect("tickets")
+        .iter()
+        .find(|row| row["kind"] == json!("bug"))
+        .expect("bug row");
+    assert_eq!(bug["bugfix_active"], json!(true));
+    assert_eq!(bug["bugfix_run_id"], json!("run-bugfix-active"));
+    assert_eq!(bug["status"], json!("todo"));
+    fixture.cleanup();
+}
+
+#[test]
+fn dev_segments_can_filter_one_ticket() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (1, "已完成", "done", &[], None),
+            (2, "票二", "todo", &[], None),
+            (3, "票三", "todo", &[], None),
+        ],
+    )));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let filtered = call_ok(
+        &wb,
+        &host,
+        "wb_flow_dev_segments",
+        json!({
+            "project_id": "p1",
+            "effort": "demo-app",
+            "workspace": workspace.to_string_lossy(),
+            "ticket_id": "3",
+        }),
+    );
+    assert_eq!(filtered["ticket_ids"], json!(["3"]));
+    assert_eq!(filtered["count"], json!(1));
+    let rows = filtered["segments"].as_array().expect("segments");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["ticket_id"], json!("3"));
+    let task = rows[0]["task"].as_str().expect("rendered task");
+    assert!(task.contains("票三"), "{task}");
+    assert!(!task.contains("{{"), "{task}");
+    let done = call_err(
+        &wb,
+        &host,
+        "wb_flow_dev_segments",
+        json!({
+            "project_id": "p1",
+            "effort": "demo-app",
+            "workspace": workspace.to_string_lossy(),
+            "ticket_id": "1",
+        }),
+    );
+    assert!(done.contains("已完成"), "{done}");
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn delivery_check_ticket_stage_checks_only_named_ticket() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::seeded(bugfix_snapshot(
+        "demo-app",
+        &[
+            (1, "缺陷一", "todo", &[], None),
+            (2, "缺陷二", "done", &[], None),
+        ],
+        0,
+    )));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let pending = call_err(
+        &wb,
+        &host,
+        "wb_flow_delivery_check",
+        json!({
+            "project_id": "p1",
+            "effort": "demo-app",
+            "stage": "ticket",
+            "ticket_id": "1",
+        }),
+    );
+    assert!(pending.contains("尚未完成"), "{pending}");
+    let done = call_ok(
+        &wb,
+        &host,
+        "wb_flow_delivery_check",
+        json!({
+            "project_id": "p1",
+            "effort": "demo-app",
+            "stage": "ticket",
+            "ticket_id": "2",
+        }),
+    );
+    assert_eq!(done["ok"], json!(true));
+    assert_eq!(done["stage"], json!("ticket"));
+    assert_eq!(done["ticket_id"], json!("2"));
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
+fn bugfix_flow_definition_is_dev_only_and_bound() {
+    let text = include_str!("../../package/workbench-flows/workbench.bugfix.json");
+    let doc: Value = serde_json::from_str(text).expect("bugfix flow json");
+    assert_eq!(doc["id"], json!("webxui.workbench.bugfix"));
+    let nodes = doc["graph"]["nodes"].as_array().expect("nodes");
+    let edges = doc["graph"]["edges"].as_array().expect("edges");
+    let bindings = doc["bindings"].as_object().expect("bindings");
+    let mut ids = BTreeSet::new();
+    let mut uses = BTreeSet::new();
+    for node in nodes {
+        let id = node["id"].as_str().expect("node id");
+        assert!(ids.insert(id.to_string()), "duplicate node {id}");
+        if let Some(usage) = node.get("uses").and_then(Value::as_str) {
+            assert!(
+                bindings.contains_key(usage),
+                "node {id} uses {usage} without binding"
+            );
+            uses.insert(usage.to_string());
+        }
+        assert!(
+            node.get("in").and_then(|value| value.get("gate")).is_none(),
+            "bugfix flow must not add requirement-level gates"
+        );
+    }
+    assert_eq!(
+        uses,
+        bindings.keys().cloned().collect::<BTreeSet<_>>(),
+        "bindings must exactly cover uses"
+    );
+    let mut indegree: BTreeMap<&str, usize> = ids.iter().map(|id| (id.as_str(), 0_usize)).collect();
+    for edge in edges {
+        let from = edge["from"].as_str().expect("edge from");
+        let to = edge["to"].as_str().expect("edge to");
+        assert!(ids.contains(from), "unknown edge from {from}");
+        assert!(ids.contains(to), "unknown edge to {to}");
+        assert!(edge.get("when").is_none(), "bugfix flow must be linear");
+        *indegree.get_mut(to).expect("indegree to") += 1;
+    }
+    let mut ready: Vec<&str> = indegree
+        .iter()
+        .filter(|(_, count)| **count == 0)
+        .map(|(id, _)| *id)
+        .collect();
+    let mut visited = 0_usize;
+    while let Some(id) = ready.pop() {
+        visited += 1;
+        for edge in edges {
+            if edge["from"].as_str() == Some(id) {
+                let to = edge["to"].as_str().expect("edge to");
+                let count = indegree.get_mut(to).expect("indegree");
+                *count -= 1;
+                if *count == 0 {
+                    ready.push(to);
+                }
+            }
+        }
+    }
+    assert_eq!(visited, nodes.len(), "bugfix flow graph must be acyclic");
+    let dev = nodes
+        .iter()
+        .find(|node| node["id"] == json!("dev"))
+        .expect("bugfix dev activity");
+    assert_eq!(dev["in"]["stage"], json!("development"));
+    assert_eq!(dev["in"]["preset"], json!("webxui"));
+    assert_eq!(
+        dev["in"]["segments"],
+        json!({"$from": "/nodes/segments/out/segments"})
+    );
+    let worktree = nodes
+        .iter()
+        .find(|node| node["id"] == json!("worktree"))
+        .expect("bugfix worktree");
+    assert_eq!(worktree["in"]["scope"], json!("tickets"));
+    assert_eq!(
+        worktree["in"]["ticket_id"],
+        json!({"$from": "/input/ticket_id"})
+    );
+    let check = nodes
+        .iter()
+        .find(|node| node["id"] == json!("check"))
+        .expect("bugfix check");
+    assert_eq!(check["in"]["stage"], json!("ticket"));
+    assert_eq!(check["in"]["ticket_id"], json!({"$from": "/input/ticket_id"}));
+    for forbidden in [
+        "require",
+        "proto",
+        "tickets_prompt",
+        "tickets",
+        "quality",
+        "build",
+        "publish",
+    ] {
+        assert!(!ids.contains(forbidden), "unexpected requirement node {forbidden}");
+    }
 }

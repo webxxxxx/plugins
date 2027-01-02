@@ -7,6 +7,7 @@
 
 mod agent_host;
 mod attachments;
+mod bugfix;
 mod delivery;
 mod diagnostics;
 mod editor;
@@ -115,7 +116,7 @@ pub fn call(
         "wb_work_item_get" => work_items::get(workbench, arguments),
         "wb_revision_get" => store::revision_get(paths, arguments),
         "wb_revision_check" => store::revision_check(paths, arguments),
-        "wb_tickets_list" => tickets_list(workbench, arguments),
+        "wb_tickets_list" => tickets_list(workbench, host, arguments),
         "wb_work_item_create" => work_items::create(workbench, arguments),
         "wb_tracker_snapshot" => tracker::snapshot_view(workbench, arguments),
         "wb_prompt_render" => prompts::render(workbench, arguments),
@@ -143,6 +144,7 @@ pub fn call(
         "wb_flows_register" => flows::register(host, arguments),
         "wb_flows_cleanup" => flows::cleanup(host, arguments),
         "wb_delivery_start" => delivery::start(workbench, host, arguments),
+        "wb_bugfix_start" => bugfix::start(workbench, host, arguments),
         "wb_flow_delivery_check" => delivery::check(workbench, arguments),
         "wb_flow_dev_segments" => delivery::dev_segments(workbench, arguments),
         "wb_reindex" => workbench.reindex(arguments),
@@ -166,7 +168,11 @@ pub fn call(
     }
 }
 
-fn tickets_list(workbench: &Workbench, arguments: &Value) -> Result<Value, String> {
+fn tickets_list(
+    workbench: &Workbench,
+    host: &dyn FlowHost,
+    arguments: &Value,
+) -> Result<Value, String> {
     let paths = workbench.paths();
     let object = arguments
         .as_object()
@@ -212,6 +218,21 @@ fn tickets_list(workbench: &Workbench, arguments: &Value) -> Result<Value, Strin
                 Some((effort, (id, title)))
             })
             .collect();
+    let active_by_ticket: std::collections::BTreeMap<(String, String), String> =
+        flows::active_runs_for_project(host, bugfix::BUGFIX_FLOW_ID, &project.id)?
+            .into_iter()
+            .filter_map(|run| {
+                let input = run.get("input")?;
+                let effort = input.get("effort").and_then(Value::as_str)?.to_string();
+                let ticket_id = input.get("ticket_id").and_then(Value::as_str)?.to_string();
+                let run_id = run
+                    .get("run_id")
+                    .or_else(|| run.get("id"))
+                    .and_then(Value::as_str)?
+                    .to_string();
+                Some(((effort, ticket_id), run_id))
+            })
+            .collect();
     let mut tickets = Vec::new();
     let effort_rows = snapshot
         .get("efforts")
@@ -235,6 +256,10 @@ fn tickets_list(workbench: &Workbench, arguments: &Value) -> Result<Value, Strin
             }
             let ticket_id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
             row["attachments"] = json!(attachments::issue_attachments(&project, slug, &ticket_id));
+            if let Some(run_id) = active_by_ticket.get(&(slug.to_string(), ticket_id.clone())) {
+                row["bugfix_active"] = json!(true);
+                row["bugfix_run_id"] = json!(run_id);
+            }
             tickets.push(row);
         }
     }
@@ -339,6 +364,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_flows_register",
     "wb_flows_cleanup",
     "wb_delivery_start",
+    "wb_bugfix_start",
     "wb_flow_delivery_check",
     "wb_flow_dev_segments",
     "wb_reindex",

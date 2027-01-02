@@ -1111,12 +1111,17 @@ test("mobile workbench lists become cards, comments expand and phase tabs split 
   assert.match(workitems, /idCell\.dataset\.label = "编号"/);
   assert.match(workitems, /kindCell\.dataset\.label = "类型"/);
   assert.match(workitems, /statusCell\.dataset\.label = "状态"/);
+  assert.match(workitems, /item\.kind === "bug" && item\.status !== "done"/);
+  assert.match(workitems, /onImplementBug\?\.\(item\)/);
+  assert.match(workitems, /item\.bugfix_active \? "实施中" : "实施"/);
   const prototype = read("workbench-prototype.mjs");
   assert.match(prototype, /nameCell\.dataset\.label = "页面名"/);
   assert.doesNotMatch(prototype, /statusCell\.dataset\.label = "状态"/);
   const app = read("workbench.js");
   assert.match(app, /published\.dataset\.label = "发布时间"/);
   assert.match(app, /status\.dataset\.label = "状态"/);
+  assert.match(app, /wb_bugfix_start/);
+  assert.match(app, /onImplementBug/);
 });
 
 test("todo drawer expands to the full viewport and keeps its existing controls", () => {

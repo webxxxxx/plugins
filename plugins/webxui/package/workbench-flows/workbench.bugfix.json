@@ -1,0 +1,266 @@
+{
+  "ir": "flow/2.0",
+  "id": "webxui.workbench.bugfix",
+  "version": "1.0.0",
+  "meta": {
+    "title": "WebXUI 缺陷直接实施 flow",
+    "desc": "缺陷列表点“实施”后，为单条 bug 准备票据 worktree、运行该票的开发回合、提交并集成，再校验该票已完成。不经过需求级 G1/G2/G4，不检查关联需求是否完成。"
+  },
+  "contract": {},
+  "interface": {},
+  "bindings": {
+    "agent.prompt_resolve@0": {
+      "provider": "agent"
+    },
+    "managed_turn@0": {
+      "provider": "agent"
+    },
+    "webxui.wb_project_auto_approval_get@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_flow_dev_segments@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_flow_worktree_prepare@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_flow_worktree_integrate@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_flow_main_commit@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_flow_delivery_check@0": {
+      "provider": "webxui"
+    }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "kind": "value",
+        "out": {
+          "ok": true
+        }
+      },
+      {
+        "id": "agent_prompt",
+        "kind": "task",
+        "uses": "agent.prompt_resolve@0",
+        "in": {
+          "name": "managed-turn"
+        }
+      },
+      {
+        "id": "policy",
+        "kind": "task",
+        "uses": "webxui.wb_project_auto_approval_get@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          }
+        }
+      },
+      {
+        "id": "worktree",
+        "kind": "activity",
+        "uses": "webxui.wb_flow_worktree_prepare@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "scope": "tickets",
+          "ticket_id": {
+            "$from": "/input/ticket_id"
+          }
+        }
+      },
+      {
+        "id": "segments",
+        "kind": "task",
+        "uses": "webxui.wb_flow_dev_segments@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "ticket_id": {
+            "$from": "/input/ticket_id"
+          },
+          "workspace": {
+            "$from": "/nodes/worktree/out/workspace"
+          }
+        }
+      },
+      {
+        "id": "dev",
+        "kind": "activity",
+        "uses": "managed_turn@0",
+        "in": {
+          "prompt": {
+            "$from": "/nodes/agent_prompt/out/prompt"
+          },
+          "vars": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
+            },
+            "workspace": {
+              "$from": "/nodes/worktree/out/workspace"
+            }
+          },
+          "segments": {
+            "$from": "/nodes/segments/out/segments"
+          },
+          "workspace": {
+            "$from": "/nodes/worktree/out/workspace"
+          },
+          "preset": "webxui",
+          "stage": "development",
+          "max_model_steps": 128,
+          "title": {
+            "$concat": [
+              "WebXUI 缺陷实施 · #",
+              {
+                "$from": "/input/ticket_id"
+              },
+              " ",
+              {
+                "$from": "/input/ticket_title"
+              }
+            ]
+          },
+          "policy": {
+            "$from": "/nodes/policy/out/auto_approval"
+          }
+        }
+      },
+      {
+        "id": "dev_commit",
+        "kind": "activity",
+        "uses": "webxui.wb_flow_main_commit@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "message": {
+            "$concat": [
+              "chore: record bugfix ticket ",
+              {
+                "$from": "/input/ticket_id"
+              },
+              " before integration"
+            ]
+          }
+        }
+      },
+      {
+        "id": "integrate",
+        "kind": "activity",
+        "uses": "webxui.wb_flow_worktree_integrate@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "requirement_id": {
+            "$from": "/input/requirement_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "scope": "tickets",
+          "ticket_id": {
+            "$from": "/input/ticket_id"
+          },
+          "worktree_key": {
+            "$from": "/nodes/worktree/out/worktree_key"
+          },
+          "worktree_path": {
+            "$from": "/nodes/worktree/out/worktree_path"
+          },
+          "worktree_branch": {
+            "$from": "/nodes/worktree/out/worktree_branch"
+          }
+        }
+      },
+      {
+        "id": "check",
+        "kind": "task",
+        "uses": "webxui.wb_flow_delivery_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "stage": "ticket",
+          "ticket_id": {
+            "$from": "/input/ticket_id"
+          }
+        }
+      },
+      {
+        "id": "done",
+        "kind": "value",
+        "out": {
+          "ok": true
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "start",
+        "to": "agent_prompt"
+      },
+      {
+        "from": "agent_prompt",
+        "to": "policy"
+      },
+      {
+        "from": "policy",
+        "to": "worktree"
+      },
+      {
+        "from": "worktree",
+        "to": "segments"
+      },
+      {
+        "from": "segments",
+        "to": "dev"
+      },
+      {
+        "from": "dev",
+        "to": "dev_commit"
+      },
+      {
+        "from": "dev_commit",
+        "to": "integrate"
+      },
+      {
+        "from": "integrate",
+        "to": "check"
+      },
+      {
+        "from": "check",
+        "to": "done"
+      }
+    ]
+  }
+}

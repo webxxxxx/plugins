@@ -63,14 +63,30 @@ export function renderWorkItems(items, filter, handlers) {
       const statusCell = document.createElement("td");
       statusCell.dataset.label = "状态";
       const status = document.createElement("span");
-      status.className = `wb-badge ${ticketStatusTone(item.status)}`;
-      status.textContent = statusLabel(item.status);
+      const displayStatus =
+        item.status === "done" ? "done" : item.bugfix_active ? "doing" : item.status;
+      status.className = `wb-badge ${ticketStatusTone(displayStatus)}`;
+      status.textContent = statusLabel(displayStatus);
       statusCell.append(status);
 
       const actions = document.createElement("td");
       actions.className = "wb-col-actions";
       const bar = document.createElement("div");
       bar.className = "wb-table-actions";
+      if (item.kind === "bug" && item.status !== "done") {
+        const implement = document.createElement("button");
+        implement.type = "button";
+        implement.className = "wb-btn primary";
+        implement.textContent = item.bugfix_active ? "实施中" : "实施";
+        implement.disabled = Boolean(item.bugfix_active);
+        implement.title = item.bugfix_active
+          ? "缺陷实施流程正在运行"
+          : `实施缺陷 #${item.id}`;
+        if (!item.bugfix_active) {
+          implement.addEventListener("click", () => handlers.onImplementBug?.(item));
+        }
+        bar.append(implement);
+      }
       const detail = iconButton({
         icon: "info",
         label: `查看票据 #${item.id} 详情`,

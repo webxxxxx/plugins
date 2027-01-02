@@ -52,6 +52,13 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 - 需求状态与详情步骤条由最近一条 delivery RunView 投影（需求与 G1、原型与 G2、拆票、开发与集成、质量与 G4、构建、发布），`parked` 投影为等待中；Flow 请求是唯一人工待办。旧 pipeline/complete flow、Decision、agent execution、dev-run、triage、旧待发布与原型确认代码/UI 已在 #283 删除。真实宿主端到端验收由 #284 完成。
 - `wb_project_delete` 只删除工作台项目登记，不删除工作区文件、既有 deck 历史、Agent 会话或 flow run；需要停止的交付流程先在该需求详情取消。项目删除不再联动清理 Agent 会话或 Agent 项目登记。
 
+## 缺陷直接实施 flow（#301，ADR-0206）
+
+- 随包 flow `webxui.workbench.bugfix`（flow/2.0）只处理一条 `kind=bug` 的票据：票据 worktree 准备 → 单票 segments → `managed_turn`（stage=development）→ 主工作区票据提交 → worktree 集成 → `stage=ticket` 校验该票已关闭。它不经过 requirement/G1/G2/G4/build/publish，也不调用 `requirements::ensure_startable`，所以关联需求已完成不会阻止实施。
+- `wb_bugfix_start {project_id, effort, ticket_id}` 只接受未完成的 bug；保留票据自身 `blocked_by` 检查，以及项目内活跃 delivery/bugfix run 的并发保护。同票已有活跃 run 时幂等返回，其他活跃 run 返回 `started:false` 和原因。它不复活旧 execution/Decision/watcher，也不加入 Agent 预设的 16 个热路径工具。
+- `wb_flow_dev_segments` 新增可选 `ticket_id`，只生成指定票的一段；`wb_flow_delivery_check` 新增 `stage=ticket`，只检查指定票已 done；`wb_tickets_list` 把活跃 bugfix run 投影为 `bugfix_active` / `bugfix_run_id`。
+- 开发页缺陷行在未完成时显示“实施”按钮，活跃 run 期间禁用并显示“实施中”，状态徽标也临时显示实施中。按钮显示/启用不读取关联需求状态；普通实施票仍走需求级 delivery flow，需要完整需求流程。
+
 ## flow 领域动作 worker（ADR-0188）
 
 WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动作 Attempt；flow 拥有 WorkUnit/Attempt/Request/租约状态，WebXUI 只拥有项目、票据和发布记录等**领域数据**。

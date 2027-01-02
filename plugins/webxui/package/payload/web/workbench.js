@@ -932,6 +932,27 @@ function renderWorkItemList() {
     onOpenDetail(item) {
       openTicketDetail({ type: "ticket", id: item.id, effort: item.effort || "" });
     },
+    onImplementBug(item) {
+      run(async () => {
+        const result = await call("wb_bugfix_start", {
+          project_id: state.selected,
+          effort: item.effort || "",
+          ticket_id: String(item.id),
+        });
+        await loadSelected();
+        if (result.started === false) {
+          const message =
+            result.reason === "active_run"
+              ? "该缺陷的实施流程已在运行"
+              : result.reason === "active_delivery_run"
+                ? "项目有全链路流程在运行，先完成或等待"
+                : "项目已有其他缺陷在实施";
+          showToast(message, { type: "info" });
+        } else {
+          showToast("已启动缺陷实施流程", { type: "success" });
+        }
+      });
+    },
   });
 }
 

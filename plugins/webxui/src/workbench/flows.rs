@@ -54,19 +54,19 @@ pub trait FlowHost {
     }
 }
 
-/// 查找同 flow 的活跃 run；可按项目与需求过滤，返回完整 RunView。
-pub(super) fn find_active_run(
+/// 列出某项目在指定 flow 下的全部活跃 run；返回完整 RunView。
+pub(super) fn active_runs_for_project(
     host: &dyn FlowHost,
     flow: &str,
     project_id: &str,
-    requirement_id: Option<&str>,
-) -> Result<Option<Value>, String> {
+) -> Result<Vec<Value>, String> {
     let listed = host.list_runs(json!({ "flow": flow, "limit": 1000 }))?;
     let runs = listed
         .as_array()
         .cloned()
         .or_else(|| listed.get("runs").and_then(Value::as_array).cloned())
         .unwrap_or_default();
+    let mut active = Vec::new();
     for run in runs {
         let status = run.get("status").and_then(Value::as_str).unwrap_or("");
         if !matches!(status, "queued" | "running" | "paused" | "parked") {
@@ -80,17 +80,34 @@ pub(super) fn find_active_run(
         else {
             continue;
         };
-        let full = host.get_run(json!({ "id": run_id }))?;
+        let mut full = host.get_run(json!({ "id": run_id }))?;
+        if full.get("run_id").and_then(Value::as_str).is_none() {
+            full["run_id"] = json!(run_id);
+        }
         let input = full.get("input").cloned().unwrap_or(Value::Null);
-        if input.get("project_id").and_then(Value::as_str) == Some(project_id)
-            && requirement_id.is_none_or(|requirement_id| {
-                input.get("requirement_id").and_then(Value::as_str) == Some(requirement_id)
-            })
-        {
-            return Ok(Some(full));
+        if input.get("project_id").and_then(Value::as_str) == Some(project_id) {
+            active.push(full);
         }
     }
-    Ok(None)
+    Ok(active)
+}
+
+/// 查找同 flow 的活跃 run；可按项目与需求过滤，返回完整 RunView。
+pub(super) fn find_active_run(
+    host: &dyn FlowHost,
+    flow: &str,
+    project_id: &str,
+    requirement_id: Option<&str>,
+) -> Result<Option<Value>, String> {
+    let runs = active_runs_for_project(host, flow, project_id)?;
+    Ok(runs.into_iter().find(|full| {
+        requirement_id.is_none_or(|requirement_id| {
+            full.get("input")
+                .and_then(|input| input.get("requirement_id"))
+                .and_then(Value::as_str)
+                == Some(requirement_id)
+        })
+    }))
 }
 
 struct FlowSyncAdapter<'a>(&'a dyn FlowHost);
