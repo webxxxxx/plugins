@@ -6,7 +6,6 @@ import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ICON_PATHS } from "../package/payload/web/agent-icons.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const webDir = path.join(root, 'package/payload/web');
@@ -29,7 +28,7 @@ for (const id of [
   'session_list', 'sidebar_footer', 'sidebar_divider', 'main', 'header', 'title_col',
   'session_title', 'status_text', 'header_actions', 'compact_button', 'refresh_button',
   'header_divider', 'messages_scroll', 'messages', 'composer', 'input_row', 'prompt_input',
-  'send_button', 'managed_open_todo', 'flow_requests',
+  'send_button', 'flow_requests',
 ]) {
   assert.ok(homeHtml.includes(`data-agent-id="${id}"`), `index.html 缺少首页钩子 ${id}`);
 }
@@ -44,18 +43,12 @@ for (const [name, source] of Object.entries(homeSources)) {
 }
 assert.doesNotMatch(homeSources['agent.js'], /window\.setInterval\(/);
 assert.doesNotMatch(homeHtml, /WebXUI|class="[^"]*\bwx-/, 'index.html 仍依赖 WebXUI');
-assert.match(
-  homeSources['agent.js'],
-  /configure\('managed_open_todo', 'inbox'/,
-  'Flow 待办按钮必须使用独立 inbox 图标',
-);
+assert.doesNotMatch(homeHtml, /managed_open_todo/, '顶栏不应再有 WebXUI Flow 待办入口');
 assert.doesNotMatch(
   homeSources['agent.js'],
-  /configure\('managed_open_todo', 'taskList'/,
-  'Flow 待办按钮不能再复用 Deck 的 taskList 图标',
+  /managed_open_todo|openFlowRequestsTodo|plugin-ui\/webxui/,
+  'Agent 不应再依赖 WebXUI 专属待办跳转',
 );
-assert.notEqual(ICON_PATHS.inbox, ICON_PATHS.taskList);
-assert.notEqual(ICON_PATHS.inbox, ICON_PATHS['icons/deck.svg']);
 
 function findBrowser() {
   const candidates = [
@@ -484,9 +477,6 @@ export function pluginUI() {
         if (panelTokenError) throw new Error(panelTokenError);
         return panelToken;
       }
-      if (path === '/api/v1/plugins/webxui/ui-token' && init.method === 'POST') {
-        return { token: 'flow-token', url: '/plugin-ui/webxui/flow-token/', expiresIn: 3600 };
-      }
       if (path.startsWith('/api/v1/flow/requests?')) {
         return { requests: flowRequestsValue };
       }
@@ -870,7 +860,6 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     const banner = document.querySelector('[data-agent-id="managed_banner"]');
-    const todo = document.querySelector('[data-agent-id="managed_open_todo"]');
     const input = document.querySelector('[data-agent-id="prompt_input"] textarea');
     const send = document.querySelector('[data-agent-id="send_button"]');
     if (input) {
@@ -879,32 +868,10 @@ await runCheck(
     }
     const question = document.querySelector('.agent-question');
     const option = question?.querySelector('input[type="radio"]');
-    let opened = null;
-    window.open = () => {
-      opened = { opener: window, location: { href: '' }, close() {} };
-      return opened;
-    };
-    document.querySelector('[data-agent-id="managed_open_todo"]')?.click();
-    await new Promise((r) => setTimeout(r, 300));
     const statusText =
       document.querySelector('[data-agent-id="status_text"]')?.textContent ?? '';
     const flowPanel = document.querySelector('[data-agent-id="flow_requests"]');
-    const todoIconPath = todo?.querySelector('svg path')?.getAttribute('d') ?? '';
-    const otherHeaderIconPaths = [
-      ...document.querySelectorAll('[data-agent-id="header_actions"] button'),
-    ]
-      .filter((button) => button !== todo)
-      .map((button) => button.querySelector('svg path')?.getAttribute('d') ?? '')
-      .filter(Boolean);
-    const iconUnique =
-      Boolean(todoIconPath) && !otherHeaderIconPaths.includes(todoIconPath);
     const managed = !banner &&
-        Boolean(todo) &&
-        !todo.hidden &&
-        Boolean(todo.closest('[data-agent-id="header_actions"]')) &&
-        Boolean(todo.querySelector('svg')) &&
-        todo.textContent.trim() === '' &&
-        iconUnique &&
         input?.disabled === false &&
         send?.disabled === false &&
         question &&
@@ -923,26 +890,11 @@ await runCheck(
       chatCall?.args?.session_id === 'session-1' &&
         chatCall?.args?.prompt === '绕过 flow',
     );
-    body.dataset.flowlink = String(
-      opened?.location?.href ===
-        location.origin + '/plugin-ui/webxui/flow-token/workbench.html?todo=1&workspace=D%3A%5Cwork%5CDeckCraft',
-    );
   }, 1600);`,
-  { managed: 'true', flowlink: 'true', direct: 'true' },
+  { managed: 'true', direct: 'true' },
   5000,
 );
 console.log('ui-dom managed session direct interaction test passed');
-
-await runCheck(
-  browser,
-  makeStub({ state: stateBase }),
-  `setTimeout(() => {
-    const todo = document.querySelector('[data-agent-id="managed_open_todo"]');
-    document.body.dataset.todohidden = String(Boolean(todo) && todo.hidden);
-  }, 800);`,
-  { todohidden: 'true' },
-);
-console.log('ui-dom managed todo button hidden for direct session test passed');
 
 const stateManagedApproval = { ...stateManaged, running: false };
 const flowApprovalRows = [

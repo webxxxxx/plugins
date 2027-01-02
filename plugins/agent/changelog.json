@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2027-01-02T18:40:00Z",
+  "generated_at": "2027-01-02T19:05:00Z",
   "releases": [
+    {
+      "version": "0.41.161",
+      "released": "2027-01-02T19:05:00Z",
+      "notes": "- refactor(agent): 移除顶栏 WebXUI Flow 待办入口与跳转 helper，解除 Agent→WebXUI 耦合；会话内 Flow 审批/问题面板保留（#323）"
+    },
     {
       "version": "0.41.160",
       "released": "2027-01-02T18:40:00Z",
