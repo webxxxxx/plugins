@@ -1,7 +1,7 @@
 ---
 id: 04-rust-mcp-blob
 title: Rust 桥地基：配置解析 + 无头上游 MCP 会话 + 错误语义 + blob 大结果
-status: open
+status: closed
 labels: [ready-for-agent]
 blocked_by: [1, 2]
 part_of: deckcraft-req-0001/spec
@@ -57,3 +57,10 @@ Rust 侧的地基：配置解析、常驻无头上游 MCP 会话、错误语义�
 
 `cargo test` + `cargo build`；写单元测试（配置/解析/查找/blob）与假 CLI 桩（stdio JSON-RPC 桩，用于握手、重试、超时、崩溃、清理用例）。
 环境依赖：Rust 工具链；真实无头会话实测需要 `deckcraft-cli` 与可写 temp。
+
+## Comments
+
+### comment 1
+<!-- deck:at_ms=1798864574780 -->
+
+完成并验证（commit 36c98b8）。改动：src/{lib,main,config,cli,roots,session,bridge,blob,temp,state}.rs —— 配置解析（cli_path/read_roots/write_root/timeout_ms 1..300000/extra_args/env，非法根点出配置键且不自动创建外部目录；配置非法时 ping 仍应答）；deckcraft-cli 查找（cli_path → 包内 payload/bin/deckcraft-cli(.exe) → PATH，显式无效值不回落，缺 CLI 时列出查过的候选与 DECKCRAFT_SKIP_PREBUILD 指路）；常驻无头 MCP 会话（显式 --headless，每个读根一个 --automation-read-root，写根一个 --automation-write-root，禁用 --connect）；重试语义（只读调用在新子进程重试一次、写类不重试并提示「未自动重试…可能已执行」、超时不重试且报错含 timeout_ms 与能力名、上游 JSON-RPC error 不重启）；相对 path 按根解析（读类第一个读根、写类写根；不做插件侧越界判定，越界错误原样透传——操作员确认 upstream-plus-resolve）；blob（图像内容块解码成 PNG 与 >900 KiB JSON 写 <temp>/incoming/ 走 $blobPath；解码失败/temp 不可写报错含目录与原因；上游非法 JSON 报错附截断原文）；会话 Drop 时 kill+wait 不留孤儿。测试：tests/config_contract.rs 12、tests/cli_lookup.rs 8、tests/mcp_bridge.rs 22、tests/blob_contract.rs 13（含 tests/fixtures/fake_cli.rs 假 CLI：handshake-fail / bad-protocol / exit-on-initialize / crash-once / hang / jsonrpc-error / invalid-json / 超大结果 / PNG 内容块；未知名与参数形状校验；tasklist 复查无残留子进程）。验证命令与结果：cargo test → 141 passed / 0 failed（其中本票 55 条）；cargo build 通过。证据见 docs/acceptance-0.1.0.md §3 §4。

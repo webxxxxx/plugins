@@ -1,7 +1,7 @@
 ---
 id: 03-build-sh-manifest-ui-spk
 title: build.sh 回归 + manifest ui 入口 + 真装箱 .spk 全链路验证
-status: open
+status: closed
 labels: [ready-for-agent]
 blocked_by: [1, 2]
 part_of: deckcraft-req-0001/spec
@@ -47,3 +47,10 @@ part_of: deckcraft-req-0001/spec
 
 `sh build.sh deckcraft 0.1.0 <platform>` 实跑 + 解包 `.spk` 核对清单；把构建日志关键行与 `.spk` 内容清单写进验收记录。
 环境依赖：`plugin-tools`、Rust 工具链、对应平台目标；构建前需完成上游资产下载（`prepare_payload.py` 成功）。
+
+## Comments
+
+### comment 1
+<!-- deck:at_ms=1798864580429 -->
+
+完成并验证（commits baf9934 + 84f88d4）。改动：build.sh 顺序固定为 scripts/prepare_payload.py → 前端步骤（无 webxui/pages/*.svelte 时只跳过 Vite，绝不 rm -rf package/payload/web，WEBXUI_NO_WEB_UI 与 .workbench/project.json 的 headless 判定保留）→ cargo build --release --target <platform> → 拷产物到 out/{name}；build.json 未改（命令形状与 artifact: out/{name} 由测试钉住）；package/manifest.json 加 ui = {"type":"web","entry":"index.html"}（entry 不带前缀、type 不是 static）与 icons = {"ico":"payload/icons/deckcraft.ico"}（图标取自上游 web zip 里的 deckcraft-b8fcbb36ecec0385.ico，未修改）。验证与证据：① sh build.sh deckcraft 0.1.0 x86_64-pc-windows-msvc 实跑，日志顺序为 prepare_payload（cache hit → verified 两份资产 → flattened 12 web member(s) → placed payload/bin/deckcraft-cli.exe）→ "WebXUI headless/no-page project: skipping frontend build … keeping package/payload/web as prepared" → cargo build → cp 到 out/deckcraft.exe；② plugin-tools build --dir . --platform x86_64-pc-windows-msvc --out out/deckcraft-0.1.0.spk → ok=true, files=16, size=184115200；plugin-tools check out/deckcraft-0.1.0.spk → "DeckCraft 0.1.0 / id: deckcraft / platform: x86_64-pc-windows-msvc (host match: yes) / files: 16 / signature: missing"；③ 解包核对 .spk 内容 16 项：manifest.json、NOTICE-deckcraft.md、payload/bin/deckcraft-cli.exe、payload/bin/deckcraft.exe、payload/icons/deckcraft.ico、payload/web/index.html + 整棵 WebASM 资源（js/wasm/ico/_headers/.htaccess/snippets/NOTICE/LICENSE-*/README/HOSTING）；无 src/、target/、out/、.cache/、webxui/、node_modules/、.gitkeep；④ DECKCRAFT_SKIP_PREBUILD=1 路径由 tests/build_script.rs 真跑断言：payload/web/index.html 仍存在（最小提示页）、payload/bin/deckcraft(.exe) 未被清掉且内容不变、out/ 产出后端二进制；⑤ tests/self_hosted_ui.rs 4 条：入口在 payload/web 根（没有 deckcraft-web-0.21.0/ 子目录）、入口页所有 src/href 都是相对路径、每个被引用文件都在 payload/web 下存在、占位页是纯手写 HTML；⑥ cargo test → 141 passed / 0 failed（build_script 4、manifest_contract 10、self_hosted_ui 4）。未验证风险：只有 Windows 目标实跑打包，linux-gnu 与两个 macOS 三元组未实跑（平台矩阵已写入 .plugin.json 与 prebuild.json）；WebASM 站在真实 svcd 控制台里点开未实机验证（本机无运行中的控制台），改为静态核对注入 <base href> 后的相对引用。证据见 docs/acceptance-0.1.0.md §2。

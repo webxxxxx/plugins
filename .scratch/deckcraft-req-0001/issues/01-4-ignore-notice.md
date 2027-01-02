@@ -1,7 +1,7 @@
 ---
 id: 01-4-ignore-notice
 title: 工程元数据与仓库卫生：4 平台收缩、ignore 补项、NOTICE、版本一致性
-status: open
+status: closed
 labels: [ready-for-agent]
 blocked_by: []
 part_of: deckcraft-req-0001/spec
@@ -40,3 +40,10 @@ part_of: deckcraft-req-0001/spec
 
 文件内容断言（JSON 解析 + 关键字匹配）+ `git check-ignore -v` 三条命中；不需要构建、不需要网络。
 证据写进验收记录（`git check-ignore` 输出、`.plugin.json` 的 platforms 列表）。
+
+## Comments
+
+### comment 1
+<!-- deck:at_ms=1798861873232 -->
+
+完成并验证（commit 30a092d）。改动：.plugin.json platforms 收缩为 4 项（aarch64-apple-darwin / x86_64-apple-darwin / x86_64-pc-windows-msvc / x86_64-unknown-linux-gnu；无 musl / armv7，variants 仍为空）；.gitignore 补 .cache/、__pycache__/、package/payload/web/；新增 package/NOTICE-deckcraft.md（上游 storytold/deckcraft v0.21.0 的 LICENSE-MIT 与 LICENSE-APACHE 正文逐字嵌入、上游 NOTICE 商标段原文、来源 URL 与版本号）。验证：python 断言脚本核对 platforms 恰为 4 项且无 musl/armv7、ignore 四项存在、NOTICE 含 MIT/Apache-2.0 正文与商标说明（12701 字符）；git check-ignore -v 命中 package/payload/web/index.html → .gitignore:13、.cache/prebuild/v0.21.0/x → .gitignore:10、scripts/tests/__pycache__/a.pyc → .gitignore:11、package/payload/bin/deckcraft.exe → .gitignore:12；manifest.json 与 Cargo.toml 均为 0.1.0，manifest 无 config/configSchema/configCheck/modes 键，protocol=3 / schema=1 / minSvcd=0.2.13 / exec={path:payload/bin/deckcraft,ready:notify} 保持模板现值。

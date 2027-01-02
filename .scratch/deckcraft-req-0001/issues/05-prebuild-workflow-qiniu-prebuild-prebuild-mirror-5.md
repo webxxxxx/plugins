@@ -1,7 +1,7 @@
 ---
 id: 05-prebuild-workflow-qiniu-prebuild-prebuild-mirror-5
 title: 七牛 prebuild 镜像脚本与 workflow（qiniu_prebuild 副本 + prebuild_mirror 5 子命令 + 离线单测）
-status: open
+status: closed
 labels: [ready-for-agent]
 blocked_by: [2]
 part_of: deckcraft-req-0001/spec
@@ -48,3 +48,10 @@ part_of: deckcraft-req-0001/spec
 ## 验证方式
 
 Python 单测（离线夹具 + 本地目录桩）+ `manifest` / `local` / `plan` / `verify` 的离线实跑；workflow 用 `yamllint`/YAML 解析器核对语法与缺 secrets 分支。
+
+## Comments
+
+### comment 1
+<!-- deck:at_ms=1798864582726 -->
+
+完成并验证（commits 58a9b59 + 84f88d4）。改动：scripts/qiniu_prebuild.py（skills/qiniu-prebuild 通用工具在本仓的一个副本，仅 Python 3.8+ 标准库，--dry-run 与 --out-dir 不需凭据不联网）；scripts/prebuild_mirror.py 五个子命令（manifest 从 prebuild.json 派生上传清单并支持 --out；plan 取回+校验+dry-run 无凭据；local 写本地镜像布局到 --out-dir；upload 版本目录已存在就非零退出且一个对象都不写，上传后逐对象回读校 size+sha256 并核对 manifest.json / SHA256SUMS 的 version/prefix/files 与本地 manifest 一致；verify 只回读校验）；.github/workflows/deckcraft-prebuild.yml（dry-run 任务 + mirror 上传任务；上传任务先查 QINIU_ACCESS_KEY/QINIU_SECRET_KEY/QINIU_BUCKET/QINIU_DOMAIN，缺任一项就 ready=false 明确跳过并打印缺哪个，不失败；域名与密钥只从 secrets/环境变量来，不进仓库）；新增 scripts/tests/test_prebuild_mirror.py 17 条 + scripts/tests/test_qiniu_prebuild.py 8 条离线单测。验证：python -m unittest discover -s scripts/tests -p "test_*.py" → Ran 72 tests OK（离线、无凭据、不联网；覆盖版本目录不可变、回读逐对象校验、manifest/local/plan 离线路径、workflow YAML 有效性与缺 secrets 分支、无硬编码域名凭据、qiniu_prebuild 副本与 --dry-run/--out-dir 自检）；离线实跑：python scripts/prebuild_mirror.py manifest 输出 prefix=prebuild/deckcraft、version=v0.21.0、files 5 项（4 资产 + SHA256SUMS）与 prebuild.json 一致；python scripts/qiniu_prebuild.py --manifest … --dry-run 打印 7 条 plan（5 个资产 + 生成的 SHA256SUMS/manifest.json）。未验证风险：真上传未跑（七牛凭据未就位），upload/verify 的联网路径由假上传器单测覆盖。证据见 docs/acceptance-0.1.0.md §6 与 README「七牛 prebuild 镜像」。

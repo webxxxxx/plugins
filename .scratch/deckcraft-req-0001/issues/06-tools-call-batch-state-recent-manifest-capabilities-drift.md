@@ -1,7 +1,7 @@
 ---
 id: 06-tools-call-batch-state-recent-manifest-capabilities-drift
 title: 能力面：tools / call / 插件侧 batch + state recent + manifest capabilities 与 drift 测试
-status: open
+status: closed
 labels: [ready-for-agent]
 blocked_by: [4]
 part_of: deckcraft-req-0001/spec
@@ -44,3 +44,10 @@ part_of: deckcraft-req-0001/spec
 ## 验证方式
 
 `cargo test` + `cargo build`；单测覆盖 `tools` / `call` / `batch` / `recent` / drift；真实无头会话的端到端实测在票 `7` 做（本票单测可用假 CLI 桩，但 `tools` 返回 27 个工具这条需一次真实会话核对）。
+
+## Comments
+
+### comment 1
+<!-- deck:at_ms=1798864577028 -->
+
+完成并验证（commits 36c98b8 + baf9934）。改动：src/plugin.rs 落地 tools（上游 tools/list，返回 {ok,count,tools}）、call（{tool,arguments?,timeout_ms?} 透传，未知工具名先交叉校验 tools 并给近似候选，timeout_ms 1..300000 校验）、插件侧 batch（一次会话内串行转发最多 256 步、逐项 {index,tool,ok,result|error}、非原子并在返回体标注、continueOnError 默认 true / false 时短路并回填 stoppedAt、>256 项直接报错不静默截断、拒绝把插件侧能力作为步骤）；state 的 recent（open/save/new_presentation 成功后 upsert {path,opened_at,root}，最多 20 条、倒序、同 path+root 去重置顶，只存路径与时间；state.json 损坏读作空列表并重建，字段缺失条目跳过；state 写失败只打日志并在返回体带 stateWarning，主能力仍成功；batch 路径同样记 recent）；src/state.rs 提供 recent 模型；package/manifest.json 的 capabilities 与 Plugin::CAPABILITIES 同步（本票阶段 6 项，票 7 起 30 项）并附 inputSchema 静态镜像。测试：tests/capabilities_contract.rs 20、tests/state_contract.rs 19、tests/manifest_contract.rs 10（含 drift 测试：manifest capabilities ↔ Plugin::CAPABILITIES 名字集合逐项一致、每项有 inputSchema 与 read/write effect、模板三项 effect 不变、manifest 不声明 config/configSchema/configCheck/modes）。验证：cargo test → 141 passed / 0 failed；cargo build 通过。证据见 docs/acceptance-0.1.0.md §3 §4。

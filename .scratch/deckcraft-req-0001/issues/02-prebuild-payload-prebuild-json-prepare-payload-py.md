@@ -1,7 +1,7 @@
 ---
 id: 02-prebuild-payload-prebuild-json-prepare-payload-py
 title: prebuild 摘要钉死与 payload 准备脚本（prebuild.json + prepare_payload.py + 离线单测）
-status: open
+status: closed
 labels: [ready-for-agent]
 blocked_by: [1]
 part_of: deckcraft-req-0001/spec
@@ -54,3 +54,10 @@ part_of: deckcraft-req-0001/spec
 
 Python 单测（离线夹具）+ 一次真实 `prepare_payload.py` 运行（需网络，下载四份资产并校摘要）；把日志与结果写进验收记录。
 注：真实下载需网络与几百 MB 带宽；无网络环境只跑离线夹具与单测，真实下载留到构建阶段在 CI/本机执行，但 sha256/size 逻辑必须已被离线夹具覆盖。
+
+## Comments
+
+### comment 1
+<!-- deck:at_ms=1798864571731 -->
+
+完成并验证（commits 1194572 + 58a9b59）。改动：新增 prebuild.json（version v0.21.0 / release_base / sums_asset+sums_sha256 6e0088a2… / cli[] 三项 / web，四份资产 sha256 与 size 全部钉住）；新增 scripts/prepare_payload.py（--root/--platform/--prebuild/--pin；下载顺序 缓存命中→$DECKCRAFT_PREBUILD_BASE 七牛镜像→显式回退 release 并打日志；sha256+size 双校验，不符即失败不落位；web zip 摊平到 package/payload/web 根；CLI 按归档 basename 落位 payload/bin/deckcraft-cli(.exe)；清空只涉 payload/web 与 payload/bin/deckcraft-cli*，不碰 payload/bin/deckcraft(.exe)；DECKCRAFT_SKIP_PREBUILD=1 写纯手写最小提示页）；新增 scripts/tests/test_prepare_payload.py 21 条离线单测。验证：python -m unittest discover -s scripts/tests -p "test_*.py" → Ran 72 tests OK（其中 test_prepare_payload 21 passed，离线无网络无凭据）；真实运行 python scripts/prepare_payload.py --root . --platform x86_64-pc-windows-msvc：日志 "prebuild verified deckcraft-web-0.21.0.zip (26288979 bytes, sha256 d23f0dc62b08…)"、"prebuild verified deckcraft-0.21.0-windows-x64-portable.zip (137621570 bytes, sha256 9944088af847…)"、"prebuild flattened 12 web member(s) … to package/payload/web"、"prebuild placed package/payload/bin/deckcraft-cli.exe <- deckcraft-0.21.0-windows-x64-portable.zip:deckcraft-0.21.0-windows-x64-portable/deckcraft-cli.exe"；落位后 package/payload/web/index.html 就在根上（12 个成员），web zip 顶层目录名为 deckcraft-web-0.21.0/，index.html 的 4 个引用（./deckcraft-*.ico、./deckcraft-web-*.js、./snippets/eframe-d31a8450ea12dfc1/inline0.js、./deckcraft-web-*_bg.wasm）全为相对路径无需改写；CLI 成员路径按归档枚举确定（Windows：deckcraft-0.21.0-windows-x64-portable/deckcraft-cli.exe）。未验证风险（写进 docs/acceptance-0.1.0.md §6）：Linux tar.gz 与 macOS zip 在本机网络下未下完，其 size 取自 release 资产 Content-Length（精确字节）、sha256 与本地已下载的 SHA256SUMS.txt 逐条吻合，成员路径未真实枚举（脚本按 basename 匹配，有 zip/tar.gz 两种归档的离线夹具单测）；完整 --pin 一次跑完留给有带宽的机器。证据见 docs/acceptance-0.1.0.md §1。
