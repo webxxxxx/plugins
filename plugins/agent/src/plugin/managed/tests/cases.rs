@@ -981,6 +981,235 @@ fn completed_turn_transcript_recovers_without_rerunning_model() {
 }
 
 #[test]
+fn interrupted_multiturn_attempt_records_latest_turn_and_continues_recovery() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let gate_thread = Arc::clone(&gate);
+    let model = start_model(move |_index, request| {
+        let (_role, content) = last_message(request);
+        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+            return text_sse("recovered-latest-turn");
+        }
+        if content.contains("SEGMENT-TWO") {
+            let (lock, cv) = &*gate_thread;
+            let mut state = lock.lock().expect("gate lock");
+            state.0 = true;
+            cv.notify_all();
+            while !state.1 {
+                state = cv.wait(state).expect("gate wait");
+            }
+            return text_sse("late-second-segment");
+        }
+        if content.contains("SEGMENT-ONE") {
+            return text_sse("first-segment-final");
+        }
+        text_sse("unexpected")
+    });
+    let flow = FakeFlow::new(2);
+    flow.set_timing(3000, 60);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let input = with(
+        json!({
+            "segments": [
+                {"task": "SEGMENT-ONE"},
+                {"task": "SEGMENT-TWO"}
+            ],
+            "max_model_steps": 8
+        }),
+        base_input(&prompt, "BASE"),
+    );
+    let (unit, attempt_id) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    wait_until("second segment blocks at model", || {
+        let (lock, _) = &*gate;
+        lock.lock().expect("gate").0
+    });
+    let session_before = managed_session_id(&env, &unit).expect("session");
+    wait_until("attempt records the latest turn", || {
+        let stored = env
+            .plugin
+            .managed
+            .unit_snapshot(&unit)
+            .expect("unit state");
+        stored
+            .attempts
+            .get(&attempt_id)
+            .and_then(|record| record.turn_id.as_deref())
+            == Some("turn-2")
+    });
+    env.flow.expire_lease(&attempt_id);
+    wait_until("worker drops expired lease", || {
+        status_json(&env)["active_attempts"]
+            .as_array()
+            .is_some_and(|rows| rows.is_empty())
+    });
+    wait_until("cancelled second turn drains", || {
+        call_json(
+            &env.plugin,
+            "session_status",
+            &json!({"session_id": session_before}),
+        )["running"]
+            == json!(false)
+    });
+    {
+        let (lock, cv) = &*gate;
+        let mut state = lock.lock().expect("gate");
+        state.1 = true;
+        cv.notify_all();
+    }
+    let recovery = wait_open_group(&env, &unit);
+    assert_eq!(recovery.kind, "recovery");
+    sleep_ms(250);
+    assert_eq!(
+        model_requests(&model).len(),
+        2,
+        "lease 过期后不能自动重跑被中断的 turn"
+    );
+    let recovery_request = recovery.requests[0].clone();
+    env.flow
+        .answer_group(
+            &recovery.id,
+            "retry-latest-turn",
+            json!({recovery_request: {"command": "retry"}}),
+        )
+        .expect("recovery retry");
+    wait_until("unit completes after continuing latest turn", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let output = env.flow.unit(&unit).output.expect("output");
+    assert_eq!(output["text"], json!("recovered-latest-turn"));
+    assert_ne!(
+        output.get("recovered_from_transcript"),
+        Some(&json!(true)),
+        "存在更新的 turn 时不得走旧 final 的免模型恢复"
+    );
+    let requests = model_requests(&model);
+    assert_eq!(requests.len(), 3, "续跑必须重新调用模型");
+    assert!(
+        last_message(&requests[2])
+            .1
+            .contains("上一次回合因插件/宿主重启或租约过期被中断"),
+        "{:?}",
+        last_message(&requests[2])
+    );
+    assert_eq!(
+        managed_session_id(&env, &unit).as_deref(),
+        Some(session_before.as_str())
+    );
+}
+
+#[test]
+fn recovery_rejects_stale_recorded_turn_when_newer_transcript_turn_exists() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let gate_thread = Arc::clone(&gate);
+    let model = start_model(move |_index, request| {
+        let (_role, content) = last_message(request);
+        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+            return text_sse("recovered-stale-guard");
+        }
+        if content.contains("SEGMENT-TWO") {
+            let (lock, cv) = &*gate_thread;
+            let mut state = lock.lock().expect("gate lock");
+            state.0 = true;
+            cv.notify_all();
+            while !state.1 {
+                state = cv.wait(state).expect("gate wait");
+            }
+            return text_sse("late-second-segment");
+        }
+        if content.contains("SEGMENT-ONE") {
+            return text_sse("first-segment-final");
+        }
+        text_sse("unexpected")
+    });
+    let flow = FakeFlow::new(2);
+    flow.set_timing(3000, 60);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let input = with(
+        json!({
+            "segments": [
+                {"task": "SEGMENT-ONE"},
+                {"task": "SEGMENT-TWO"}
+            ],
+            "max_model_steps": 8
+        }),
+        base_input(&prompt, "BASE"),
+    );
+    let (unit, attempt_id) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    wait_until("second segment blocks at model", || {
+        let (lock, _) = &*gate;
+        lock.lock().expect("gate").0
+    });
+    let session_before = managed_session_id(&env, &unit).expect("session");
+    env.flow.expire_lease(&attempt_id);
+    wait_until("worker drops expired lease", || {
+        status_json(&env)["active_attempts"]
+            .as_array()
+            .is_some_and(|rows| rows.is_empty())
+    });
+    wait_until("cancelled second turn drains", || {
+        call_json(
+            &env.plugin,
+            "session_status",
+            &json!({"session_id": session_before}),
+        )["running"]
+            == json!(false)
+    });
+    {
+        let (lock, cv) = &*gate;
+        let mut state = lock.lock().expect("gate");
+        state.1 = true;
+        cv.notify_all();
+    }
+    let recovery = wait_open_group(&env, &unit);
+    assert_eq!(recovery.kind, "recovery");
+    env.plugin.managed.update_unit(&unit, |stored| {
+        let record = stored
+            .attempts
+            .get_mut(&attempt_id)
+            .expect("attempt record");
+        record.turn_id = Some("turn-1".to_string());
+    });
+    let recovery_request = recovery.requests[0].clone();
+    env.flow
+        .answer_group(
+            &recovery.id,
+            "retry-stale-guard",
+            json!({recovery_request: {"command": "retry"}}),
+        )
+        .expect("recovery retry");
+    wait_until("unit continues despite stale recorded turn", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let output = env.flow.unit(&unit).output.expect("output");
+    assert_eq!(output["text"], json!("recovered-stale-guard"));
+    assert_ne!(
+        output.get("recovered_from_transcript"),
+        Some(&json!(true)),
+        "旧 turn 的 final 不能代表整个 WorkUnit 已完成"
+    );
+    let requests = model_requests(&model);
+    assert_eq!(requests.len(), 3, "stale turn 必须走续跑并调用模型");
+    assert!(
+        last_message(&requests[2])
+            .1
+            .contains("上一次回合因插件/宿主重启或租约过期被中断"),
+        "{:?}",
+        last_message(&requests[2])
+    );
+    assert_eq!(
+        managed_session_id(&env, &unit).as_deref(),
+        Some(session_before.as_str())
+    );
+}
+
+#[test]
 fn finish_transport_retry_is_idempotent_and_flow_cancel_finishes_cancelled() {
     let temp = tempfile::tempdir().expect("tempdir");
     let model = start_model(move |_index, request| {

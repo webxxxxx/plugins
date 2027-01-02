@@ -33,9 +33,9 @@ pub(crate) fn record_turn_started(
 ) {
     plugin.managed.update_unit(work_unit_id, |stored| {
         let record = stored.attempts.entry(attempt_id.to_string()).or_default();
-        if record.turn_id.is_none() {
-            record.turn_id = Some(turn_id.to_string());
-        }
+        // 多次模型 turn / segments 的 Attempt 必须指向最近启动的 turn；
+        // 中断恢复只能用这个 turn 判定 transcript 是否真的完成（ADR-0218）。
+        record.turn_id = Some(turn_id.to_string());
         stored.status = "active".to_string();
     });
 }
@@ -53,8 +53,8 @@ pub(crate) fn mark_attempt_interrupted(
         record.state = "interrupted".to_string();
         record.ended_at_ms = Some(now_ms());
         record.error = Some(detail.to_string());
-        if record.turn_id.is_none() {
-            record.turn_id = turn_id.map(str::to_string);
+        if let Some(turn_id) = turn_id {
+            record.turn_id = Some(turn_id.to_string());
         }
     });
 }
