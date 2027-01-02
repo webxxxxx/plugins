@@ -49,8 +49,6 @@ export function createFlowRequestsController({
     pendingGroups: [],
     historyGroups: [],
     historyRows: [],
-    historyCursor: null,
-    historyHasMore: false,
     selectedKey: null,
     details: new Map(),
     notice: "",
@@ -186,43 +184,37 @@ export function createFlowRequestsController({
     return `${row?.run_id ?? row?.run ?? ""}\u0000${row?.id ?? ""}`;
   }
 
-  async function doHistoryPage({ silent, reset }) {
+  async function doHistoryPage({ silent }) {
     const showLoading = !silent;
     const previousGroups = JSON.stringify(state.historyGroups);
     const previousError = state.historyError;
-    const previousCursor = state.historyCursor;
-    const previousHasMore = state.historyHasMore;
     const wasLoaded = state.historyLoaded;
     if (showLoading) {
       state.historyLoading = true;
-      if (reset) state.historyError = "";
+      state.historyError = "";
       notify();
     }
     let changed = showLoading;
     try {
-      const page = await fetchPage({ status: "all" }, reset ? null : state.historyCursor);
-      const rows = page.rows.filter((row) => !isPendingRequest(row));
-      const merged = reset ? rows : [...state.historyRows, ...rows];
+      const rows = (await fetchAllRows({ status: "all" })).filter(
+        (row) => !isPendingRequest(row),
+      );
       const seen = new Set();
-      const deduped = merged.filter((row) => {
+      const deduped = rows.filter((row) => {
         const key = historyRowKey(row);
         if (key.endsWith("\u0000") || seen.has(key)) return false;
         seen.add(key);
         return true;
       });
-      const nextGroups = groupRequests(deduped);
+      const nextGroups = groupRequests(deduped, { order: "desc" });
       state.historyRows = deduped;
       state.historyGroups = nextGroups;
-      state.historyCursor = page.next;
-      state.historyHasMore = Boolean(page.next);
       state.historyLoaded = true;
       state.historyError = "";
       changed =
         changed ||
         !wasLoaded ||
         JSON.stringify(nextGroups) !== previousGroups ||
-        state.historyCursor !== previousCursor ||
-        state.historyHasMore !== previousHasMore ||
         previousError !== "";
     } catch (error) {
       state.historyError = normalizeRequestError(error, { operation: "list" }).message;
@@ -239,19 +231,7 @@ export function createFlowRequestsController({
       if (!force) return historyInFlight;
       await historyInFlight;
     }
-    historyInFlight = doHistoryPage({ silent, reset: true }).finally(() => {
-      historyInFlight = null;
-    });
-    return historyInFlight;
-  }
-
-  async function loadMoreHistory({ silent = false, force = false } = {}) {
-    if (!state.historyHasMore) return state.historyGroups;
-    if (historyInFlight) {
-      if (!force) return historyInFlight;
-      await historyInFlight;
-    }
-    historyInFlight = doHistoryPage({ silent, reset: false }).finally(() => {
+    historyInFlight = doHistoryPage({ silent }).finally(() => {
       historyInFlight = null;
     });
     return historyInFlight;
@@ -461,7 +441,6 @@ export function createFlowRequestsController({
     state,
     refreshPending,
     refreshHistory,
-    loadMoreHistory,
     refreshAll,
     setMode,
     openGroup,

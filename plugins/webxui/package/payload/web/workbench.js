@@ -1783,11 +1783,6 @@ $("wb-flow-requests-refresh")?.addEventListener("click", () => {
     await flowRequests.refreshAll({ silent: true, force: true });
   }, { background: true });
 });
-$("wb-flow-requests-more")?.addEventListener("click", () => {
-  run(async () => {
-    await flowRequests.loadMoreHistory();
-  });
-});
 function setTodoDrawer(open) {
   const drawer = $("wb-todo-drawer");
   if (!drawer) return;
@@ -1815,21 +1810,6 @@ for (const button of document.querySelectorAll("[data-request-filter]")) {
     }, { background: true });
   });
 }
-const todoDrawer = $("wb-todo-drawer");
-todoDrawer?.addEventListener("scroll", () => {
-  if (
-    state.requestFilter !== "history" ||
-    flowRequests.state.historyLoading ||
-    !flowRequests.state.historyHasMore
-  ) {
-    return;
-  }
-  if (todoDrawer.scrollTop + todoDrawer.clientHeight >= todoDrawer.scrollHeight - 96) {
-    run(async () => {
-      await flowRequests.loadMoreHistory();
-    });
-  }
-});
 function closeTodoDrawer() {
   if (todoJump) {
     location.href = workbenchHomeUrl(location.href, returnWorkspace);

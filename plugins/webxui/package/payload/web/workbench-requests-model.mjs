@@ -83,8 +83,17 @@ function compareRows(left, right) {
   );
 }
 
-/** 按 `(run_id, group_id)` 合并 Request 行；保留服务端排序并按最早 deadline 稳定输出。 */
-export function groupRequests(rows) {
+function compareGroups(left, right) {
+  return (
+    (Number.isFinite(left.deadlineMs) ? left.deadlineMs : Number.MAX_SAFE_INTEGER) -
+      (Number.isFinite(right.deadlineMs) ? right.deadlineMs : Number.MAX_SAFE_INTEGER) ||
+    left.runId.localeCompare(right.runId) ||
+    left.groupId.localeCompare(right.groupId)
+  );
+}
+
+/** 按 `(run_id, group_id)` 合并 Request 行；默认按最早 deadline 升序，历史用 order:"desc" 整体倒序。 */
+export function groupRequests(rows, { order = "asc" } = {}) {
   const groups = new Map();
   const ordered = Array.isArray(rows) ? [...rows].filter(Boolean).sort(compareRows) : [];
   for (const row of ordered) {
@@ -145,13 +154,8 @@ export function groupRequests(rows) {
       outcomeLabel: groupOutcomeLabel(group.requests),
     });
   }
-  result.sort(
-    (left, right) =>
-      (Number.isFinite(left.deadlineMs) ? left.deadlineMs : Number.MAX_SAFE_INTEGER) -
-        (Number.isFinite(right.deadlineMs) ? right.deadlineMs : Number.MAX_SAFE_INTEGER) ||
-      left.runId.localeCompare(right.runId) ||
-      left.groupId.localeCompare(right.groupId),
-  );
+  if (order === "desc") result.sort((left, right) => compareGroups(right, left));
+  else result.sort(compareGroups);
   return result;
 }
 
@@ -189,16 +193,19 @@ export function formatAnswer(value) {
   }
 }
 
-export function formatApprovalAnswer(value) {
+export function formatApprovalAnswer(value, { includeDecision = true } = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return formatAnswer(value);
   const lines = [];
-  if (value.decision === "approve") lines.push("决定：通过");
-  else if (value.decision === "deny") lines.push("决定：拒绝");
+  if (includeDecision) {
+    if (value.decision === "approve") lines.push("决定：通过");
+    else if (value.decision === "deny") lines.push("决定：拒绝");
+  }
   if (value.remember === true) lines.push("记住本工作单元授权：是");
   if (typeof value.note === "string" && value.note.trim()) {
     lines.push(`备注：${value.note.trim()}`);
   }
-  return lines.length > 0 ? lines.join("\n") : formatAnswer(value);
+  if (lines.length > 0) return lines.join("\n");
+  return includeDecision ? formatAnswer(value) : "";
 }
 
 export function initialGroupDrafts(group, previousDrafts = new Map()) {

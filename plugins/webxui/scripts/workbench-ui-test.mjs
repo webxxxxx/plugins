@@ -1083,7 +1083,7 @@ test("mobile workbench lists become cards, comments expand and phase tabs split 
     new URL("../package/payload/web/workbench.html", import.meta.url),
     "utf8",
   );
-  assert.match(html, /workbench\.css\?v=0\.3\.211\.8/);
+  assert.match(html, /workbench\.css\?v=0\.3\.211\.9/);
   const css = fs.readFileSync(
     new URL("../package/payload/web/workbench.css", import.meta.url),
     "utf8",
@@ -1159,7 +1159,7 @@ test("todo drawer expands to the full viewport and keeps its existing controls",
     "utf8",
   );
   assert.match(js, /\$\("wb-todo-toggle"\)\?\.addEventListener\("click"/);
-  assert.match(js, /todoDrawer\?\.addEventListener\("scroll"/);
+  assert.doesNotMatch(js, /todoDrawer\?\.addEventListener\("scroll"/);
   assert.match(js, /\$\("wb-todo-close"\)\?\.addEventListener\("click"/);
   assert.match(js, /event\.key === "Escape" && !\$\("wb-todo-drawer"\)\?\.hidden/);
 });

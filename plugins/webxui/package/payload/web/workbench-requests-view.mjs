@@ -39,9 +39,17 @@ function isGateRequest(request) {
   return request?.kind === "gate";
 }
 
+function isRecoveryRequest(request) {
+  return request?.kind === "recovery";
+}
+
+function isSelectionRequest(request) {
+  return isQuestionRequest(request) || isGateRequest(request) || isRecoveryRequest(request);
+}
+
 function visibleRequestDescription(request) {
   if (isApprovalRequest(request)) return "";
-  if (isQuestionRequest(request) || isGateRequest(request)) {
+  if (isSelectionRequest(request)) {
     return questionDescriptionIntro(request.description);
   }
   return request.description || "";
@@ -88,9 +96,20 @@ function renderReadOnlySelection(request) {
         wrap.append(el("p", "wb-meta wb-request-readonly-text", `${field.label}：${text}`));
         renderedText = true;
       }
+    } else if (
+      field.kind === "json" &&
+      Object.prototype.hasOwnProperty.call(answers, field.name) &&
+      raw !== undefined
+    ) {
+      const label = field.name === "output" ? "输出" : field.label;
+      wrap.append(el("p", "wb-meta", `${label}：`));
+      const output = el("pre", "wb-request-answer");
+      output.textContent = formatAnswer(raw);
+      wrap.append(output);
+      renderedText = true;
     }
   }
-  if (!renderedOptions && !renderedText) {
+  if (Object.keys(answers).length === 0 || (!renderedOptions && !renderedText)) {
     wrap.append(el("p", "wb-meta", "（无答案）"));
   }
   return wrap;
@@ -109,14 +128,15 @@ function renderRequestItem(detail, request, position = null) {
   item.className = "wb-request-item";
   item.dataset.requestItem = request.id;
   const legend = document.createElement("legend");
+  const showTitle = (detail.group?.requests?.length ?? 0) > 1;
   if (position) {
     legend.append(
       el("span", "wb-request-question-index", `${position.index}/${position.total}`),
     );
   }
-  legend.append(el("span", "wb-request-item-title", request.title || request.id));
-  if (request.kind && !isQuestionRequest(request)) legend.append(badge(requestKindLabel(request)));
-  item.append(legend);
+  if (showTitle) legend.append(el("span", "wb-request-item-title", request.title || request.id));
+  if (legend.childNodes.length > 0) item.append(legend);
+  else item.setAttribute("aria-label", request.title || request.id);
   const description = visibleRequestDescription(request);
   if (description) {
     item.append(el("p", "wb-meta wb-request-description", description));
@@ -145,30 +165,36 @@ function renderRequestItem(detail, request, position = null) {
   return item;
 }
 
-function renderReadOnlyItem(request) {
+function readOnlyAnswerText(request) {
+  const answer = request.answer;
+  if (answer === undefined || answer === null || answer === "") return "（无答案）";
+  if (isApprovalRequest(request)) {
+    return formatApprovalAnswer(answer, { includeDecision: false });
+  }
+  if (typeof answer === "string") return answer;
+  if (typeof answer === "number" || typeof answer === "boolean") return String(answer);
+  return formatAnswer(answer);
+}
+
+function renderReadOnlyItem(request, { showTitle = true, showStatus = true } = {}) {
   const item = el("section", "wb-request-readonly");
-  item.append(el("h5", "wb-request-item-title", request.title || request.id));
-  item.append(el("p", "wb-meta", `状态：${requestOutcomeLabel(request)}${request.kind ? ` · ${requestKindLabel(request)}` : ""}`));
+  if (showTitle) item.append(el("h5", "wb-request-item-title", request.title || request.id));
+  if (showStatus) item.append(el("p", "wb-meta", `状态：${requestOutcomeLabel(request)}`));
   const description = visibleRequestDescription(request);
   if (description) {
     item.append(el("p", "wb-meta wb-request-description", description));
   }
-  const selectionForm =
-    isQuestionRequest(request) || isGateRequest(request)
-      ? describeRequestSchema(request)
-      : null;
+  const selectionForm = isSelectionRequest(request) ? describeRequestSchema(request) : null;
   const hasOptions = selectionForm?.fields?.some((field) => field.options?.length > 0) ?? false;
   if (hasOptions) {
     item.append(renderReadOnlySelection(request));
   } else {
-    const answer = el("pre", "wb-request-answer");
-    answer.textContent =
-      request.answer === undefined || request.answer === null
-        ? "（无答案）"
-        : isApprovalRequest(request)
-          ? formatApprovalAnswer(request.answer)
-          : formatAnswer(request.answer);
-    item.append(answer);
+    const text = readOnlyAnswerText(request);
+    if (text) {
+      const answer = el("pre", "wb-request-answer");
+      answer.textContent = text;
+      item.append(answer);
+    }
   }
   return item;
 }
@@ -274,7 +300,10 @@ function renderDetail(detail, group) {
     wrap.append(actions);
   } else {
     wrap.append(el("p", "wb-request-readonly-hint", "该请求组已处理或已关闭，以下为 flow 投影的答案，只读。"));
-    for (const request of group.requests) wrap.append(renderReadOnlyItem(request));
+    const multiple = group.requests.length > 1;
+    for (const request of group.requests) {
+      wrap.append(renderReadOnlyItem(request, { showTitle: multiple, showStatus: multiple }));
+    }
     if (detail.submitError) {
       const error = el("p", "wb-request-error");
       error.setAttribute("role", "alert");
@@ -408,7 +437,7 @@ export function renderFlowRequests(controller) {
   if (countNode) {
     countNode.textContent =
       mode === "history"
-        ? `已加载 ${counts.historyGroups} 组`
+        ? `共 ${counts.historyGroups} 组`
         : `待处理 ${counts.pendingGroups} 组 · ${counts.pendingRequests} 个请求`;
   }
   const loading = mode === "history" ? state.historyLoading : state.loading;
@@ -426,12 +455,6 @@ export function renderFlowRequests(controller) {
     empty.hidden = groups.length > 0;
     empty.textContent =
       mode === "history" ? "还没有已处理的 Flow 请求。" : "当前没有待处理的 Flow 请求。";
-  }
-  const more = byId("wb-flow-requests-more");
-  if (more) {
-    more.hidden = !(mode === "history" && state.historyHasMore);
-    more.disabled = state.historyLoading;
-    more.textContent = state.historyLoading ? "加载中…" : "加载更多历史";
   }
   const focused = captureFieldFocus(root);
   root.replaceChildren(...groups.map((group) => renderGroupCard(controller, group)));
