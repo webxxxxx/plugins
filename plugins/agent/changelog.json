@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2027-01-02T18:00:00Z",
+  "generated_at": "2027-01-02T18:40:00Z",
   "releases": [
+    {
+      "version": "0.41.160",
+      "released": "2027-01-02T18:40:00Z",
+      "notes": "- fix(agent): 区分会话中断 retry 与任务失败 retry；任务失败重试用隐藏系统上下文携带上次 Attempt 错误，不新增 user 消息（#322）"
+    },
     {
       "version": "0.41.159",
       "released": "2027-01-02T18:00:00Z",

@@ -1960,7 +1960,7 @@ fn claim_response_loss_reuses_the_request_id_and_recovers_the_grant() {
 }
 
 #[test]
-fn interrupted_answer_attempt_does_not_resubmit_answers() {
+fn interrupted_answer_attempt_retries_last_step_without_new_user_message() {
     let temp = tempfile::tempdir().expect("tempdir");
     let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
     let gate_thread = Arc::clone(&gate);
@@ -1970,9 +1970,9 @@ fn interrupted_answer_attempt_does_not_resubmit_answers() {
         &[("a", "Docker 部署"), ("b", "原生二进制")],
         None,
     );
-    let model = start_model(move |_index, request| {
+    let model = start_model(move |index, request| {
         let (_role, content) = last_message(request);
-        if content.contains("上一次回合因插件/宿主重启或租约过期被中断") {
+        if index >= 2 {
             return text_sse("recovered-after-answer");
         }
         if content.contains("[交互选择]") {
@@ -2020,6 +2020,7 @@ fn interrupted_answer_attempt_does_not_resubmit_answers() {
         lock.lock().expect("gate").0
     });
     let session_before = managed_session_id(&env, &unit).expect("session before restart");
+    let users_before = transcript_user_messages(&env, &session_before);
     env.flow.restart();
     wait_until("worker marks active attempt lost", || {
         status_json(&env)["active_attempts"]
@@ -2054,18 +2055,19 @@ fn interrupted_answer_attempt_does_not_resubmit_answers() {
     let output = env.flow.unit(&unit).output.expect("output");
     assert_eq!(output["text"], json!("recovered-after-answer"));
     let requests = model_requests(&model);
+    assert_eq!(requests.len(), 3, "恢复只重试被中断的上一回合");
+    let (role, content) = last_message(&requests[2]);
+    assert_eq!(role, "user");
+    assert!(content.contains("[交互选择]"), "{content}");
     assert!(
-        requests.len() <= 3,
-        "只能新增一次恢复续跑 turn: {}",
-        requests.len()
+        !content.contains("上一次回合因插件/宿主重启或租约过期被中断"),
+        "中断恢复不应新增恢复说明用户消息：{content}"
     );
-    if let Some(last_request) = requests.last() {
-        let (_role, content) = last_message(last_request);
-        assert!(
-            !content.contains("[交互选择]"),
-            "恢复 Attempt 不能再次提交已持久化的回答：{content}"
-        );
-    }
+    assert_eq!(
+        transcript_user_messages(&env, &session_before),
+        users_before,
+        "重试上一回合不得新增 user 消息"
+    );
     assert_eq!(
         managed_session_id(&env, &unit).as_deref(),
         Some(session_before.as_str()),
@@ -2228,6 +2230,65 @@ fn managed_turn_step_limit_without_workspace_progress_opens_recovery() {
             .as_deref()
             .is_some_and(|text| text.contains("max model steps")),
         "{recovery_request:?}"
+    );
+}
+
+#[test]
+fn failed_attempt_retry_uses_hidden_failure_context_not_retry_last_step() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let model = start_model(move |index, request| {
+        let (role, content) = last_message(request);
+        if index == 0 {
+            return tool_call_sse("call_noop", "exec", &exec_tool_arguments());
+        }
+        if role == "system" && content.contains("[上一次 Attempt 失败]") {
+            return text_sse("fixed-from-log");
+        }
+        text_sse("unexpected")
+    });
+    let flow = FakeFlow::new(2);
+    flow.set_timing(3000, 60);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    init_git_workspace(&env.project);
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let auto_policy = json!({
+        "stage": "development",
+        "policy": {"tools": {"auto_approve": true}},
+    });
+    let input = with(
+        json!({"max_model_steps": 1}),
+        with(auto_policy, base_input(&prompt, "NO-PROGRESS")),
+    );
+    let (unit, _) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    let recovery = wait_open_group(&env, &unit);
+    assert_eq!(recovery.kind, "recovery");
+    let session_before = managed_session_id(&env, &unit).expect("session");
+    let users_before = transcript_user_messages(&env, &session_before);
+    let recovery_request = recovery.requests[0].clone();
+    env.flow
+        .answer_group(
+            &recovery.id,
+            "retry-failed-attempt",
+            json!({recovery_request: {"command": "retry"}}),
+        )
+        .expect("retry failed attempt");
+    wait_until("failed attempt retried with hidden context", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let output = env.flow.unit(&unit).output.expect("output");
+    assert_eq!(output["text"], json!("fixed-from-log"));
+    let requests = model_requests(&model);
+    assert_eq!(requests.len(), 2, "失败重试应新增一个模型回合");
+    let (role, content) = last_message(&requests[1]);
+    assert_eq!(role, "system");
+    assert!(content.contains("[上一次 Attempt 失败]"), "{content}");
+    assert!(content.contains("max model steps"), "{content}");
+    assert_eq!(
+        transcript_user_messages(&env, &session_before),
+        users_before,
+        "失败重试上下文不能追加新的 user 消息"
     );
 }
 

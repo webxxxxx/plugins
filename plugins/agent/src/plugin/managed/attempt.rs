@@ -13,6 +13,26 @@ use super::segment::parse_segment_starts;
 use super::stage_gate::apply_input_gate;
 use super::state::*;
 use crate::plugin::*;
+use agent_core::Message;
+
+/// 失败 Attempt 的日志摘要进入模型上下文，但不作为新的 user 消息。
+const FAILURE_CONTEXT_CHARS: usize = 8_000;
+
+fn failed_attempt_context(record: Option<&AttemptRecord>) -> Vec<Message> {
+    let error = record
+        .and_then(|record| record.error.as_deref())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("上一次执行失败，但没有记录错误详情");
+    let truncated = error.chars().count() > FAILURE_CONTEXT_CHARS;
+    let mut clipped: String = error.chars().take(FAILURE_CONTEXT_CHARS).collect();
+    if truncated {
+        clipped.push_str("\n…（错误日志已截断，完整日志请在宿主日志中查看）");
+    }
+    vec![Message::system(format!(
+        "[上一次 Attempt 失败]\n上一次执行失败。以下是上一 Attempt 记录的错误/日志摘要；请先核对并修复原因，不要重复已经成功的步骤：\n{clipped}"
+    ))]
+}
 
 pub(crate) struct PreparedFinish {
     pub status: &'static str,
@@ -465,25 +485,49 @@ pub(crate) fn execute_attempt(
                     session_id,
                     Some(turn_id.as_str()),
                 ));
-                if let RecoveredTurn::Final { text } = recovered {
-                    mark_attempt_running(
-                        plugin,
-                        work_unit_id,
-                        attempt_id,
-                        &unit,
-                        Some(pending.group_id.as_str()),
-                    );
-                    return Some(recovered_final_outcome(
-                        plugin,
-                        attempt_id,
-                        session_id,
-                        Some(turn_id),
-                        text,
-                        unit.approval_grants.clone(),
-                        unit.remembered_tools.clone(),
-                        unit.gate.as_ref(),
-                        unit.gate_approved,
-                    ));
+                match recovered {
+                    RecoveredTurn::Final { text } => {
+                        mark_attempt_running(
+                            plugin,
+                            work_unit_id,
+                            attempt_id,
+                            &unit,
+                            Some(pending.group_id.as_str()),
+                        );
+                        return Some(recovered_final_outcome(
+                            plugin,
+                            attempt_id,
+                            session_id,
+                            Some(turn_id),
+                            text,
+                            unit.approval_grants.clone(),
+                            unit.remembered_tools.clone(),
+                            unit.gate.as_ref(),
+                            unit.gate_approved,
+                        ));
+                    }
+                    RecoveredTurn::Partial => {
+                        mark_attempt_running(
+                            plugin,
+                            work_unit_id,
+                            attempt_id,
+                            &unit,
+                            Some(pending.group_id.as_str()),
+                        );
+                        return run_turns_for_attempt(
+                            plugin,
+                            lease,
+                            grant,
+                            unit,
+                            policy,
+                            retained_pending,
+                            session_id,
+                            TurnStart::RetryLastStep,
+                            max_steps,
+                            &segment_prompts,
+                        );
+                    }
+                    RecoveredTurn::NotStarted => {}
                 }
                 mark_attempt_running(
                     plugin,
@@ -546,7 +590,12 @@ pub(crate) fn execute_attempt(
                     Some(pending.group_id.as_str()),
                 );
                 let start = if previous_failed {
-                    TurnStart::RetryLastStep
+                    TurnStart::Prompt {
+                        prompt: String::new(),
+                        responses: Vec::new(),
+                        hidden_context: failed_attempt_context(previous_record.as_ref()),
+                        replay_calls: Vec::new(),
+                    }
                 } else {
                     TurnStart::Prompt {
                         prompt: RECOVERY_CONTINUATION_PROMPT.to_string(),
@@ -712,8 +761,8 @@ pub(crate) fn execute_attempt(
                     policy,
                     retained_pending,
                     session_id,
-                    // 任务未完成的中断恢复与 `/retry` 同义：原地重试上一个模型步骤，
-                    // 不把恢复说明追加成新的用户消息（#320）。
+                    // 会话被中断、任务尚未跑完：与 `/retry` 同义，原地重试上一个
+                    // 模型步骤，不把恢复说明追加成新的用户消息（#320/#322）。
                     TurnStart::RetryLastStep,
                     max_steps,
                     &segment_prompts,
@@ -745,7 +794,14 @@ pub(crate) fn execute_attempt(
                 policy,
                 retained_pending,
                 session_id,
-                TurnStart::RetryLastStep,
+                TurnStart::Prompt {
+                    prompt: String::new(),
+                    responses: Vec::new(),
+                    hidden_context: failed_attempt_context(
+                        previous.as_ref().map(|(_, record)| record),
+                    ),
+                    replay_calls: Vec::new(),
+                },
                 max_steps,
                 &segment_prompts,
             );
