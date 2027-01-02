@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T16:12:34Z",
+  "generated_at": "2027-01-02T17:20:00Z",
   "releases": [
+    {
+      "version": "0.3.224",
+      "released": "2027-01-02T17:20:00Z",
+      "notes": "- fix(webxui): 需求列表/详情的启动与重新启动全链路流程按钮改调 onStart 处理器，修复失败需求点击「重新启动全链路流程」无反应（#316）"
+    },
     {
       "version": "0.3.223",
       "released": "2027-01-02T16:12:34Z",

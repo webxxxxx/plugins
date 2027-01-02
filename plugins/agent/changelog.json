@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2027-01-02T17:10:00Z",
+  "generated_at": "2027-01-02T17:25:00Z",
   "releases": [
+    {
+      "version": "0.41.157",
+      "released": "2027-01-02T17:25:00Z",
+      "notes": "- style(agent): 顶栏「Flow 待办」改为 taskList 图标按钮，移除文字避免 30px 顶栏按钮竖排换行（#317）"
+    },
     {
       "version": "0.41.156",
       "released": "2027-01-02T17:10:00Z",

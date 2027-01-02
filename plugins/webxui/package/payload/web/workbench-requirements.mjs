@@ -119,7 +119,7 @@ export function renderRequirementList(requirements, selectedId, handlers) {
               ? "流程正在运行"
               : control.title,
           disabled: active || completed || requirementRetryDisabled(requirement, active),
-          onClick: () => handlers.onImplement(requirement),
+          onClick: () => handlers.onStart(requirement),
         }),
         iconButton({
           icon: "edit",
@@ -225,7 +225,7 @@ export function renderRequirementDetail(requirement, handlers = {}) {
     retry.textContent = control.label;
     retry.title = control.title;
     retry.setAttribute("aria-label", `${control.label} ${requirement.title || requirement.id}`);
-    retry.onclick = () => handlers.onImplement?.(requirement);
+    retry.onclick = () => handlers.onStart?.(requirement);
   }
   renderFlowRun(requirement, handlers);
   const tickets = Array.isArray(requirement.related_tickets) ? requirement.related_tickets : [];
