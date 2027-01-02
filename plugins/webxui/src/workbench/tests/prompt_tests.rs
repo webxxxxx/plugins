@@ -2,12 +2,13 @@ use super::*;
 
 const FRONTEND_ID: &str = "svelte";
 const BACKEND_ID: &str = "rust";
-const DELIVERY_PROMPTS: [&str; 5] = [
+const DELIVERY_PROMPTS: [&str; 6] = [
     "delivery-development",
     "delivery-prototype",
     "delivery-quality",
     "delivery-requirement",
     "delivery-tickets",
+    "delivery-triage",
 ];
 
 fn prompt_text(name: &str) -> String {
@@ -27,7 +28,7 @@ fn delivery_stage_prompts_are_the_only_common_prompts() {
     assert_eq!(
         names,
         DELIVERY_PROMPTS.map(str::to_string).to_vec(),
-        "公共提示词只保留 delivery flow 的五个阶段"
+        "公共提示词只保留 delivery flow 的六个阶段"
     );
     for name in DELIVERY_PROMPTS {
         let text = prompt_text(name);

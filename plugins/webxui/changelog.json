@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T12:08:20Z",
+  "generated_at": "2027-01-02T12:22:14Z",
   "releases": [
+    {
+      "version": "0.3.213",
+      "released": "2027-01-02T12:22:14Z",
+      "notes": "- feat(webxui): bugfix flow 增加轻量只读 triage 前置，ready 后自动继续实施\n- feat(workbench): 活跃 triage 在缺陷列表显示分诊中，并区分分诊/实施阶段\n- feat(prompts): 新增 delivery-triage 公共提示词"
+    },
     {
       "version": "0.3.212",
       "released": "2027-01-02T12:08:20Z",

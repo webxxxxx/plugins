@@ -417,8 +417,42 @@ pub fn check(workbench: &Workbench, arguments: &Value) -> Result<Value, String> 
                 "tracker": "deck",
             }))
         }
+        "triage" => {
+            let ticket_id = require_string(object, "ticket_id")?.to_string();
+            let tickets = tracker::ticket_rows_for_effort(workbench, &project, &effort)?;
+            let ticket = tickets
+                .iter()
+                .find(|ticket| ticket.get("id").and_then(Value::as_str) == Some(ticket_id.as_str()))
+                .ok_or_else(|| format!("deck tracker 里找不到票据：{ticket_id}"))?;
+            if ticket.get("status").and_then(Value::as_str) == Some("done") {
+                return Err(format!("票据 {ticket_id} 已关闭，无需分诊"));
+            }
+            let labels: Vec<&str> = ticket
+                .get("labels")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            if labels.contains(&"needs-triage") {
+                return Err(format!(
+                    "分诊尚未完成：票据 {ticket_id} 仍带 needs-triage"
+                ));
+            }
+            if !labels.contains(&"ready-for-agent") {
+                return Err(format!(
+                    "分诊尚未完成：票据 {ticket_id} 缺少 ready-for-agent"
+                ));
+            }
+            Ok(json!({
+                "ok": true,
+                "stage": "triage",
+                "ticket_id": ticket_id,
+                "labels": labels,
+                "revision": revision,
+                "tracker": "deck",
+            }))
+        }
         other => Err(format!(
-            "stage 必须是 requirement/prototype/tickets/development/quality/ticket，收到 {other}"
+            "stage 必须是 requirement/prototype/tickets/development/quality/ticket/triage，收到 {other}"
         )),
     }
 }

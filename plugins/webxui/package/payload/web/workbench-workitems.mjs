@@ -7,6 +7,7 @@ import { ticketStatusTone } from "./workbench-model.mjs";
 const STATUS_LABELS = {
   todo: "待实施",
   doing: "实施中",
+  triage: "分诊中",
   blocked: "被阻塞",
   done: "已完成",
 };
@@ -63,8 +64,15 @@ export function renderWorkItems(items, filter, handlers) {
       const statusCell = document.createElement("td");
       statusCell.dataset.label = "状态";
       const status = document.createElement("span");
+      const triageActive = item.bugfix_active && item.bugfix_stage === "triage";
       const displayStatus =
-        item.status === "done" ? "done" : item.bugfix_active ? "doing" : item.status;
+        item.status === "done"
+          ? "done"
+          : triageActive
+            ? "triage"
+            : item.bugfix_active
+              ? "doing"
+              : item.status;
       status.className = `wb-badge ${ticketStatusTone(displayStatus)}`;
       status.textContent = statusLabel(displayStatus);
       statusCell.append(status);
@@ -77,10 +85,13 @@ export function renderWorkItems(items, filter, handlers) {
         const implement = document.createElement("button");
         implement.type = "button";
         implement.className = "wb-btn primary";
-        implement.textContent = item.bugfix_active ? "实施中" : "实施";
+        const activeLabel = triageActive ? "分诊中" : "实施中";
+        implement.textContent = item.bugfix_active ? activeLabel : "实施";
         implement.disabled = Boolean(item.bugfix_active);
         implement.title = item.bugfix_active
-          ? "缺陷实施流程正在运行"
+          ? triageActive
+            ? "缺陷轻量分诊正在运行"
+            : "缺陷实施流程正在运行"
           : `实施缺陷 #${item.id}`;
         if (!item.bugfix_active) {
           implement.addEventListener("click", () => handlers.onImplementBug?.(item));

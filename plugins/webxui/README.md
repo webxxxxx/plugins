@@ -54,10 +54,11 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 
 ## 缺陷直接实施 flow（#301，ADR-0206）
 
-- 随包 flow `webxui.workbench.bugfix`（flow/2.0）只处理一条 `kind=bug` 的票据：票据 worktree 准备 → 单票 segments → `managed_turn`（stage=development）→ 主工作区票据提交 → worktree 集成 → `stage=ticket` 校验该票已关闭。它不经过 requirement/G1/G2/G4/build/publish，也不调用 `requirements::ensure_startable`，所以关联需求已完成不会阻止实施。
+- 随包 flow `webxui.workbench.bugfix`（flow/2.0）只处理一条 `kind=bug` 的票据：主工作区轻量只读 triage（新公共提示词 `delivery-triage`，stage=triage、单回合、最多 32 步、无 gate）→ triage 元数据提交 → `stage=triage` 标签检查 → 票据 worktree 准备 → 单票 segments → `managed_turn`（stage=development）→ 主工作区票据提交 → worktree 集成 → `stage=ticket` 校验该票已关闭。它不经过 requirement/G1/G2/G4/build/publish，也不调用 `requirements::ensure_startable`，所以关联需求已完成不会阻止实施。
+- 轻量 triage 通过的条件是：指定 bug 未关闭、已移除 `needs-triage`、已添加 `ready-for-agent`。Agent 信息足够时只更新本票标签并写分诊结论，不改代码、不关票；信息不足时保留 `needs-triage` 并用 question 停在分诊，不进入 worktree/dev。`stage=triage` 不在项目 question 自动回答阶段中，缺口必须由操作员回答。
 - `wb_bugfix_start {project_id, effort, ticket_id}` 只接受未完成的 bug；保留票据自身 `blocked_by` 检查，以及项目内活跃 delivery/bugfix run 的并发保护。同票已有活跃 run 时幂等返回，其他活跃 run 返回 `started:false` 和原因。它不复活旧 execution/Decision/watcher，也不加入 Agent 预设的 16 个热路径工具。
-- `wb_flow_dev_segments` 新增可选 `ticket_id`，只生成指定票的一段；`wb_flow_delivery_check` 新增 `stage=ticket`，只检查指定票已 done；`wb_tickets_list` 把活跃 bugfix run 投影为 `bugfix_active` / `bugfix_run_id`。
-- 开发页缺陷行在未完成时显示“实施”按钮，活跃 run 期间禁用并显示“实施中”，状态徽标也临时显示实施中。按钮显示/启用不读取关联需求状态；普通实施票仍走需求级 delivery flow，需要完整需求流程。
+- `wb_flow_dev_segments` 新增可选 `ticket_id`，只生成指定票的一段；`wb_flow_delivery_check` 新增 `stage=ticket` 和 `stage=triage`；`wb_tickets_list` 把活跃 bugfix run 投影为 `bugfix_active` / `bugfix_run_id` / `bugfix_stage`。
+- 开发页缺陷行在未完成时显示“实施”按钮；启动后先进入 triage，活跃 triage 显示“分诊中”，之后活跃开发显示“实施中”，两种活跃态按钮都禁用。按钮显示/启用不读取关联需求状态；普通实施票仍走需求级 delivery flow，需要完整需求流程。成功 toast 为“已启动缺陷分诊，通过后自动实施”。
 
 ## flow 领域动作 worker（ADR-0188）
 

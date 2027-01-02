@@ -3,8 +3,8 @@
   "id": "webxui.workbench.bugfix",
   "version": "1.0.0",
   "meta": {
-    "title": "WebXUI 缺陷直接实施 flow",
-    "desc": "缺陷列表点“实施”后，为单条 bug 准备票据 worktree、运行该票的开发回合、提交并集成，再校验该票已完成。不经过需求级 G1/G2/G4，不检查关联需求是否完成。"
+    "title": "WebXUI 缺陷分诊与实施 flow",
+    "desc": "缺陷列表点“实施”后，先在主工作区做轻量只读 triage：信息充分则标记 ready-for-agent 并自动继续，信息不足则停在分诊问题；通过后为单条 bug 准备票据 worktree、运行开发回合、提交并集成，再校验该票已完成。不经过需求级 G1/G2/G4，不检查关联需求是否完成。"
   },
   "contract": {},
   "interface": {},
@@ -16,6 +16,9 @@
       "provider": "agent"
     },
     "webxui.wb_project_auto_approval_get@0": {
+      "provider": "webxui"
+    },
+    "webxui.wb_prompt_render@0": {
       "provider": "webxui"
     },
     "webxui.wb_flow_dev_segments@0": {
@@ -58,6 +61,118 @@
         "in": {
           "project_id": {
             "$from": "/input/project_id"
+          }
+        }
+      },
+      {
+        "id": "triage_prompt",
+        "kind": "task",
+        "uses": "webxui.wb_prompt_render@0",
+        "in": {
+          "name": "delivery-triage",
+          "variables": {
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
+            },
+            "workspace": {
+              "$from": "/input/workspace"
+            },
+            "ticket_id": {
+              "$from": "/input/ticket_id"
+            },
+            "ticket_title": {
+              "$from": "/input/ticket_title"
+            }
+          }
+        }
+      },
+      {
+        "id": "triage",
+        "kind": "activity",
+        "uses": "managed_turn@0",
+        "in": {
+          "prompt": {
+            "$from": "/nodes/agent_prompt/out/prompt"
+          },
+          "vars": {
+            "task": {
+              "$from": "/nodes/triage_prompt/out/prompt"
+            },
+            "project_id": {
+              "$from": "/input/project_id"
+            },
+            "requirement_id": {
+              "$from": "/input/requirement_id"
+            },
+            "effort": {
+              "$from": "/input/effort"
+            },
+            "workspace": {
+              "$from": "/input/workspace"
+            }
+          },
+          "workspace": {
+            "$from": "/input/workspace"
+          },
+          "preset": "webxui",
+          "stage": "triage",
+          "max_model_steps": 32,
+          "title": {
+            "$concat": [
+              "WebXUI 缺陷分诊 · #",
+              {
+                "$from": "/input/ticket_id"
+              },
+              " ",
+              {
+                "$from": "/input/ticket_title"
+              }
+            ]
+          },
+          "policy": {
+            "$from": "/nodes/policy/out/auto_approval"
+          }
+        }
+      },
+      {
+        "id": "triage_commit",
+        "kind": "activity",
+        "uses": "webxui.wb_flow_main_commit@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "message": {
+            "$concat": [
+              "chore: record bug triage ",
+              {
+                "$from": "/input/ticket_id"
+              },
+              " before worktree"
+            ]
+          }
+        }
+      },
+      {
+        "id": "triage_check",
+        "kind": "task",
+        "uses": "webxui.wb_flow_delivery_check@0",
+        "in": {
+          "project_id": {
+            "$from": "/input/project_id"
+          },
+          "effort": {
+            "$from": "/input/effort"
+          },
+          "stage": "triage",
+          "ticket_id": {
+            "$from": "/input/ticket_id"
           }
         }
       },
@@ -235,6 +350,22 @@
       },
       {
         "from": "policy",
+        "to": "triage_prompt"
+      },
+      {
+        "from": "triage_prompt",
+        "to": "triage"
+      },
+      {
+        "from": "triage",
+        "to": "triage_commit"
+      },
+      {
+        "from": "triage_commit",
+        "to": "triage_check"
+      },
+      {
+        "from": "triage_check",
         "to": "worktree"
       },
       {

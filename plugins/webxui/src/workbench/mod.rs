@@ -218,7 +218,7 @@ fn tickets_list(
                 Some((effort, (id, title)))
             })
             .collect();
-    let active_by_ticket: std::collections::BTreeMap<(String, String), String> =
+    let active_by_ticket: std::collections::BTreeMap<(String, String), (String, Option<String>)> =
         flows::active_runs_for_project(host, bugfix::BUGFIX_FLOW_ID, &project.id)?
             .into_iter()
             .filter_map(|run| {
@@ -230,7 +230,11 @@ fn tickets_list(
                     .or_else(|| run.get("id"))
                     .and_then(Value::as_str)?
                     .to_string();
-                Some(((effort, ticket_id), run_id))
+                let stage = run
+                    .get("parked_node")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                Some(((effort, ticket_id), (run_id, stage)))
             })
             .collect();
     let mut tickets = Vec::new();
@@ -256,9 +260,14 @@ fn tickets_list(
             }
             let ticket_id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
             row["attachments"] = json!(attachments::issue_attachments(&project, slug, &ticket_id));
-            if let Some(run_id) = active_by_ticket.get(&(slug.to_string(), ticket_id.clone())) {
+            if let Some((run_id, stage)) =
+                active_by_ticket.get(&(slug.to_string(), ticket_id.clone()))
+            {
                 row["bugfix_active"] = json!(true);
                 row["bugfix_run_id"] = json!(run_id);
+                if let Some(stage) = stage {
+                    row["bugfix_stage"] = json!(stage);
+                }
             }
             tickets.push(row);
         }

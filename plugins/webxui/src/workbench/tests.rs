@@ -3950,12 +3950,25 @@ fn bugfix_fixture() -> BugfixFixture {
 }
 
 fn push_active_run(fixture: &BugfixFixture, flow: &str, run_id: &str, input: Value) {
-    let run = json!({
+    push_active_run_in_stage(fixture, flow, run_id, input, None);
+}
+
+fn push_active_run_in_stage(
+    fixture: &BugfixFixture,
+    flow: &str,
+    run_id: &str,
+    input: Value,
+    parked_node: Option<&str>,
+) {
+    let mut run = json!({
         "run_id": run_id,
         "status": "parked",
         "flow": flow,
         "input": input,
     });
+    if let Some(node) = parked_node {
+        run["parked_node"] = json!(node);
+    }
     fixture.host.runs.lock().unwrap().push(run.clone());
     fixture
         .host
@@ -4227,6 +4240,40 @@ fn tickets_list_annotates_active_bugfix_run() {
 }
 
 #[test]
+fn tickets_list_annotates_active_bugfix_triage_stage() {
+    let fixture = bugfix_fixture();
+    push_active_run_in_stage(
+        &fixture,
+        "webxui.workbench.bugfix",
+        "run-bugfix-triage",
+        json!({
+            "project_id": "p1",
+            "requirement_id": fixture.requirement_id.as_str(),
+            "effort": fixture.effort.as_str(),
+            "ticket_id": fixture.ticket_id.as_str(),
+        }),
+        Some("triage"),
+    );
+    let listed = call_ok(
+        &fixture.wb,
+        &fixture.host,
+        "wb_tickets_list",
+        json!({"project_id": "p1"}),
+    );
+    let bug = listed["tickets"]
+        .as_array()
+        .expect("tickets")
+        .iter()
+        .find(|row| row["kind"] == json!("bug"))
+        .expect("bug row");
+    assert_eq!(bug["bugfix_active"], json!(true));
+    assert_eq!(bug["bugfix_run_id"], json!("run-bugfix-triage"));
+    assert_eq!(bug["bugfix_stage"], json!("triage"));
+    assert_eq!(bug["status"], json!("todo"));
+    fixture.cleanup();
+}
+
+#[test]
 fn dev_segments_can_filter_one_ticket() {
     let paths = paths();
     let tracker = Arc::new(FakeTracker::seeded(deck_snapshot(
@@ -4321,6 +4368,51 @@ fn delivery_check_ticket_stage_checks_only_named_ticket() {
 }
 
 #[test]
+fn delivery_check_triage_requires_ready_labels_and_an_open_bug() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::seeded(bugfix_snapshot(
+        "demo-app",
+        &[(1, "缺陷一", "todo", &[], None)],
+        0,
+    )));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let args = json!({
+        "project_id": "p1",
+        "effort": "demo-app",
+        "stage": "triage",
+        "ticket_id": "1",
+    });
+    let pending = call_err(&wb, &host, "wb_flow_delivery_check", args.clone());
+    assert!(pending.contains("needs-triage"), "{pending}");
+
+    let mut ready = bugfix_snapshot(
+        "demo-app",
+        &[(1, "缺陷一", "todo", &[], None)],
+        0,
+    );
+    ready["efforts"][0]["issues"][0]["labels"] = json!(["bug", "ready-for-agent"]);
+    tracker.set_snapshot(ready);
+    let passed = call_ok(&wb, &host, "wb_flow_delivery_check", args.clone());
+    assert_eq!(passed["ok"], json!(true));
+    assert_eq!(passed["stage"], json!("triage"));
+    assert_eq!(passed["labels"], json!(["bug", "ready-for-agent"]));
+
+    let mut done = bugfix_snapshot(
+        "demo-app",
+        &[(1, "缺陷一", "done", &[], None)],
+        0,
+    );
+    done["efforts"][0]["issues"][0]["labels"] = json!(["bug", "ready-for-agent"]);
+    tracker.set_snapshot(done);
+    let closed = call_err(&wb, &host, "wb_flow_delivery_check", args);
+    assert!(closed.contains("已关闭"), "{closed}");
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
 fn bugfix_flow_definition_is_dev_only_and_bound() {
     let text = include_str!("../../package/workbench-flows/workbench.bugfix.json");
     let doc: Value = serde_json::from_str(text).expect("bugfix flow json");
@@ -4379,6 +4471,44 @@ fn bugfix_flow_definition_is_dev_only_and_bound() {
         }
     }
     assert_eq!(visited, nodes.len(), "bugfix flow graph must be acyclic");
+    let triage_prompt = nodes
+        .iter()
+        .find(|node| node["id"] == json!("triage_prompt"))
+        .expect("bugfix triage prompt");
+    assert_eq!(triage_prompt["uses"], json!("webxui.wb_prompt_render@0"));
+    assert_eq!(triage_prompt["in"]["name"], json!("delivery-triage"));
+    let triage = nodes
+        .iter()
+        .find(|node| node["id"] == json!("triage"))
+        .expect("bugfix triage activity");
+    assert_eq!(triage["in"]["stage"], json!("triage"));
+    assert_eq!(triage["in"]["preset"], json!("webxui"));
+    assert_eq!(triage["in"]["max_model_steps"], json!(32));
+    assert_eq!(
+        triage["in"]["workspace"],
+        json!({"$from": "/input/workspace"})
+    );
+    let triage_commit = nodes
+        .iter()
+        .find(|node| node["id"] == json!("triage_commit"))
+        .expect("bugfix triage commit");
+    assert_eq!(triage_commit["uses"], json!("webxui.wb_flow_main_commit@0"));
+    let triage_check = nodes
+        .iter()
+        .find(|node| node["id"] == json!("triage_check"))
+        .expect("bugfix triage check");
+    assert_eq!(triage_check["uses"], json!("webxui.wb_flow_delivery_check@0"));
+    assert_eq!(triage_check["in"]["stage"], json!("triage"));
+    assert_eq!(
+        triage_check["in"]["ticket_id"],
+        json!({"$from": "/input/ticket_id"})
+    );
+    assert!(edges.iter().any(|edge| {
+        edge["from"] == json!("triage_check") && edge["to"] == json!("worktree")
+    }));
+    assert!(edges.iter().any(|edge| {
+        edge["from"] == json!("policy") && edge["to"] == json!("triage_prompt")
+    }));
     let dev = nodes
         .iter()
         .find(|node| node["id"] == json!("dev"))
@@ -4415,4 +4545,33 @@ fn bugfix_flow_definition_is_dev_only_and_bound() {
     ] {
         assert!(!ids.contains(forbidden), "unexpected requirement node {forbidden}");
     }
+}
+
+#[test]
+fn prompt_render_supports_delivery_triage() {
+    let paths = paths();
+    let wb = workbench(&paths);
+    let host = FakeHost::default();
+    let rendered = call_ok(
+        &wb,
+        &host,
+        "wb_prompt_render",
+        json!({
+            "name": "delivery-triage",
+            "variables": {
+                "project_id": "p1",
+                "requirement_id": "req-0001",
+                "effort": "demo-app",
+                "workspace": "C:/demo",
+                "ticket_id": "9",
+                "ticket_title": "安装后启动失败",
+            }
+        }),
+    );
+    let prompt = rendered["prompt"].as_str().expect("triage prompt");
+    assert!(prompt.contains("轻量 triage"), "{prompt}");
+    assert!(prompt.contains("ready-for-agent"), "{prompt}");
+    assert!(prompt.contains("安装后启动失败"), "{prompt}");
+    assert!(!prompt.contains("{{"), "{prompt}");
+    let _ = fs::remove_dir_all(&paths.data);
 }

@@ -58,3 +58,4 @@
 - 真实宿主当前有一条活跃 run：`run-1798891945713-4`，flow `webxui.workbench.bugfix`，2027-01-02T12:12:25.717Z 创建，status=`parked`、parked_node=`dev`、`dev` 节点 state=`started`、`parked_work_unit_id=wu-run-1798891945713-4:dev:1`，无 pending flow request。该 run 在本次页面验证加载前已存在；验证脚本只读（未点击、未取消）。这说明缺陷实施入口已在真实宿主成功启动并投影为“实施中”；本票不代替用户取消/结束该 run，也不把 #9 的修复完成作为本功能票的验收。
 - 进一步只读查询 `agent.managed_status`：`wu-run-1798891945713-4:dev:1` 对应的受管会话 `session-1798891947967130001` status=`active`。这确认 Agent 正在实际执行 #9 的 managed turn，而不是只创建了空 run；本票结束时该 run 仍由用户继续观察。
 - 由于真实 #9 run 已处于活跃态，本次没有再创建临时项目或启动第二条 run，避免与用户流程争用模型/项目资源；初始“实施”按钮的显示与点击处理由后端 10 项测试、UI 源码断言和真实活跃 run 共同覆盖。未验证的剩余项是该 run 的完整修复与集成结果（由用户继续观察/处理）。
+- 后续修订（#303/ADR-0207）：bugfix flow 在 worktree/dev 前增加轻量只读 triage；仍不检查关联需求完成，但 `needs-triage` 未清除或缺少 `ready-for-agent` 时不会进入开发。`wb_tickets_list` 增加 `bugfix_stage`，活跃 triage 显示“分诊中”。#9 已在本次直接 run 中完成，不回溯分诊。

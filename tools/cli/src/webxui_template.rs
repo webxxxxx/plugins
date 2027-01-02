@@ -160,6 +160,7 @@ fn validate_catalog(raw: EmbeddedCatalog) -> Result<Catalog, String> {
         "delivery-quality",
         "delivery-requirement",
         "delivery-tickets",
+        "delivery-triage",
     ] {
         match common_prompts.get(required) {
             Some(content) if !content.trim().is_empty() => {}
@@ -915,13 +916,14 @@ mod tests {
             assert!(backends.iter().any(|template| template.id == id), "missing {id}");
         }
         let names = webxui_common_prompt_names().unwrap();
-        assert_eq!(names.len(), 5);
+        assert_eq!(names.len(), 6);
         for required in [
             "delivery-development",
             "delivery-prototype",
             "delivery-quality",
             "delivery-requirement",
             "delivery-tickets",
+            "delivery-triage",
         ] {
             assert!(names.iter().any(|name| name == required), "missing {required}");
         }
@@ -929,6 +931,10 @@ mod tests {
             webxui_compose_prompt("delivery-requirement", Some("svelte"), "c", false).unwrap();
         assert!(prompt.contains("架构约束（C 后端）"));
         assert!(prompt.contains("data-wx-id"));
+        let triage =
+            webxui_compose_prompt("delivery-triage", Some("svelte"), "rust", false).unwrap();
+        assert!(triage.contains("轻量 triage"));
+        assert!(triage.contains("ready-for-agent"));
         let no_frontend =
             webxui_compose_prompt("delivery-requirement", None, "powershell", false).unwrap();
         assert!(no_frontend.contains("PowerShell 后端"));

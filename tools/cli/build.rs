@@ -19,6 +19,7 @@ const REQUIRED_COMMON_PROMPTS: &[&str] = &[
     "delivery-quality",
     "delivery-requirement",
     "delivery-tickets",
+    "delivery-triage",
 ];
 const REQUIRED_FRONTEND_PROMPTS: &[&str] = &["guidelines", "prototype"];
 const REQUIRED_BACKEND_PROMPTS: &[&str] = &["guidelines", "guidelines-self-ui"];

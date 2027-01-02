@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.212",
+  "version": "0.3.213",
   "minSvcd": "0.2.18",
   "desc": "WebXUI 标准 Svelte 工程、编辑器、全链路交付工作台、数据表与平台组件；组件可导入",
   "category": "tools",
@@ -1643,7 +1643,7 @@
     {
       "name": "wb_tickets_list",
       "effect": "read",
-      "desc": "从 deck tracker 映射当前项目的实施票与缺陷（排除 wayfinder 地图/决策票）；status/blocked_by/ready 映射自 deck issue；bugfix_active/bugfix_run_id 投影活跃的单缺陷实施 run",
+      "desc": "从 deck tracker 映射当前项目的实施票与缺陷（排除 wayfinder 地图/决策票）；status/blocked_by/ready 映射自 deck issue；bugfix_active/bugfix_run_id/bugfix_stage 投影活跃的单缺陷实施 run",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2886,7 +2886,7 @@
     {
       "name": "wb_bugfix_start",
       "effect": "write",
-      "desc": "启动或幂等重试单条缺陷的直接实施 flow（webxui.workbench.bugfix）；不检查关联需求是否完成；只允许未完成 bug，保留票据 blocked_by 与活跃 delivery/bugfix run 的并发保护",
+      "desc": "启动或幂等重试单条缺陷 flow（webxui.workbench.bugfix）；先做轻量只读 triage，ready 后自动继续实施；不检查关联需求是否完成；只允许未完成 bug，保留票据 blocked_by 与活跃 delivery/bugfix run 的并发保护",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2941,7 +2941,7 @@
     {
       "name": "wb_flow_delivery_check",
       "effect": "read",
-      "desc": "flow 的阶段硬产物检查：requirement 查需求存在、deck map/spec，prototype 查 Svelte 页面与组件清单，tickets/development/quality 查实施票完成情况，quality 另要求主工作区干净；ticket 只校验指定票据已 done",
+      "desc": "flow 的阶段硬产物检查：requirement 查需求存在、deck map/spec，prototype 查 Svelte 页面与组件清单，tickets/development/quality 查实施票完成情况，quality 另要求主工作区干净；ticket 只校验指定票据已 done；triage 校验指定 bug 已移除 needs-triage 且添加 ready-for-agent",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2962,7 +2962,8 @@
               "tickets",
               "development",
               "quality",
-              "ticket"
+              "ticket",
+              "triage"
             ]
           },
           "ticket_id": {
