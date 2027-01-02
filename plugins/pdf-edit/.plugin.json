@@ -1,8 +1,0 @@
-{
-  "name": "pdf-edit",
-  "language": "rust",
-  "platforms": [
-    "x86_64-pc-windows-msvc"
-  ],
-  "variants": []
-}
