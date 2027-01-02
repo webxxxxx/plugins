@@ -6,6 +6,9 @@ svcd 标准的 `.spk` 插件（id `wordcraft`）：上游的 WebASM 站当自带
 
 - 后端：Rust（`src/`），包装 `webxui-app-runtime` 的 `Runtime`，通用能力 `ping` / `state` / `bootstrap`
   由 SDK 提供，业务持久化走 `state`（写插件 data 的 `state/state.json`）。
+- 宿主协议：manifest 声明 `"protocol": 3`，入口调用 `svcd_plugin::multiplex::serve`（分帧传输，
+  stream 0 仍是 JSON-RPC）；`WordCraft` 不消费 `/raw` 流，`RawPlugin::raw` 为空实现。
+  manifest 与实际入口协议必须一致，否则宿主发 `svcd.ping` 后等不到 ready，启动超时。
 - UI：上游 WebASM 静态站，构建期取回后摊平到 `package/payload/web/`，入口文件是
   `package/payload/web/index.html`；manifest 声明 `ui.type = web`、`ui.entry = index.html`，
   所以宿主拼出的入口就是 `payload/web/index.html`。

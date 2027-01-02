@@ -24,6 +24,7 @@ use crate::state;
 use crate::state::RecentEntry;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use svcd_plugin::multiplex::{RawPlugin, Streams};
 use svcd_plugin::CallCancel;
 use webxui_app_runtime::{Context, Plugin, Runtime, ToolOutcome};
 
@@ -607,4 +608,10 @@ impl Plugin for WordCraft {
     fn status(&self) -> Option<String> {
         Some(self.bridge.describe())
     }
+}
+
+/// 协议 3 的 raw 流：WordCraft 的能力面全部走 stream 0 的 JSON-RPC，
+/// 不消费 `/raw` WebSocket，所以 raw 回调为空实现。
+impl RawPlugin for WordCraft {
+    fn raw(&mut self, _stream: u32, _payload: &[u8], _out: &Streams) {}
 }
