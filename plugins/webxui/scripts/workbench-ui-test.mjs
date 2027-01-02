@@ -412,6 +412,19 @@ test("flow run status and actions follow run state without polling", () => {
     flowRunActions({ status: "failed", failed_node: "dev_check" }).map((action) => action.id),
     ["retry"],
   );
+  assert.equal(
+    flowRunActions({ status: "failed", failed_node: "dev_check", retry_node: "dev" })[0].label,
+    "继续未完成阶段",
+  );
+  assert.deepEqual(
+    flowRunActions({ status: "failed", failed_node: "dev_check", recovering: true }),
+    [],
+  );
+  assert.equal(flowRunStatusLabel({ status: "failed", recovering: true }), "恢复执行中");
+  assert.match(
+    flowRunPauseHint({ status: "failed", recovering: true }),
+    /不会追加新的用户输入/,
+  );
   assert.equal(flowStepStateLabel("waiting"), "等待中");
   assert.equal(
     flowRunPauseHint({ status: "paused", pause_reason: "gate" }),
@@ -477,6 +490,16 @@ test("requirement detail start control exposes pending, failed, active and block
   assert.equal(retryable.retry, true);
   assert.match(retryable.title, /dev_check/);
   assert.match(retryable.title, /不重跑/);
+  const staged = requirementRetryControl({
+    status: "stopped_failed",
+    flow_active: false,
+    blocked: false,
+    flow_error: { status: "failed" },
+    flow_run: { status: "failed", failed_node: "dev_check", retry_node: "dev" },
+  });
+  assert.equal(staged.label, "继续全链路流程");
+  assert.equal(staged.retryNode, "dev");
+  assert.match(staged.title, /从 dev 阶段继续/);
   const cancelled = requirementRetryControl({
     status: "stopped_failed",
     flow_active: false,
@@ -545,6 +568,7 @@ test("failed requirement continue retries the failed run node instead of startin
   assert.match(start, /wb_requirement_run_action/);
   assert.match(start, /action: "retry"/);
   assert.match(start, /flow_run\?\.failed_node/);
+  assert.match(start, /flow_run\?\.retry_node/);
   assert.match(start, /wb_delivery_start/);
 });
 

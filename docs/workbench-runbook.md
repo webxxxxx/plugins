@@ -1505,3 +1505,12 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 版本：WebXUI **0.3.225**；ADR-0220、WebXUI README、runbook、changelog 同步。
 - 验证：WebXUI Rust `cargo test --offline requirement_run_action` 2 passed；全量 `--test-threads=1` 在 git `core.longpaths=true` 下 **235 passed / 0 failed**（未设置时 Windows 测试临时路径过长会让 worktree 用例 Filename too long）；`workbench-ui-test.mjs` 54 passed；`node --check` 通过。
 - 边界：本条只修通用恢复逻辑，不改变旧 run 的 corrupted dev 数据；PdfCraft 旧 run `run-1798903374007-0` 的 dev 已提前 completed，需后续数据修复从 #06 继续；新 run `run-1798910549146-0` 仍停在 require G1。
+
+## 169. 恢复态按真实会话投影与未完成恢复重试语义（#320/#321，ADR-0221/ADR-0222，宿主 #1197）
+
+- 现场（2027-01-03）：PdfCraft 旧 run `run-1798903374007-0` 仍 failed（dev_check：“development 阶段仍有 2 张实施票未完成”），但旧 dev 会话 `session-1798904479258637800` 已 `running=true`，Agent 正在继续 #06/#07；WebXUI 仍显示需求“已停止/失败”、#06“待实施”。根因是需求/票状态只从 flow run 与 Deck 投影：恢复走直接对话不经过 flow WorkUnit，既不改 run 状态，也不触发 dev segment 的 `on_start` 写票；#319 只重试 failed 节点 dev_check，无法让 upstream dev 阶段重新处理未完成票。
+- Agent #320（0.41.159）：`attempt.rs` 的 `RecoveredTurn::Partial` 分支改为 `TurnStart::RetryLastStep`，按 `/retry` 语义原地重试上一回合，不再把 `RECOVERY_CONTINUATION_PROMPT` 追加成新的用户消息；`RecoveredTurn::Final` 的免模型收口、问题/审批回答分支、已有 failed Attempt 的 `RetryLastStep` 分支保持不变。托管测试 30 passed。
+- 宿主 #1197（0.2.23）：`flow.runs.retry` 目标除 failed 顶层节点外，也允许 succeeded 且下游仍含 failed 节点的上游阶段；`RunRetried` 仍重置目标及全部下游，目标之前的稳定输出不重跑。新增 `retry_reset_nodes` 校验单测 5 项与引擎用例 `retrying_a_succeeded_upstream_stage_replays_it_and_its_downstream_only`。
+- WebXUI #321（0.3.226）：`active_recoveries` 从 Agent `sessions_list` 取 running 托管会话（`managed_work_unit_id` 以 `wu-<最新 failed/cancelled run_id>:` 开头），需求投影为 running/flow_active、flow_error=null、flow_run.recovering=true/recovery_stage/recovery_session_id，当前恢复步骤标 active；恢复 stage=dev 时，当前未完成实施票在 related_tickets 与 `wb_tickets_list` 投影为 doing（不写 Deck）。`dev_check` 失败且 dev succeeded、仍有未完成票时 `retry_node=dev`，`action=retry` 传 `node:"dev"`；否则仍用 failed_node。订阅 `agent.session.state_changed` 发 `workbench/event` 失效提示，前端防抖刷新。
+- 验证（分支）：WebXUI 新增 Rust 用例 `running_managed_session_projects_recovery_status_and_current_dev_ticket` 通过（恢复态、related_tickets/wb_tickets_list 投影、不写回 Deck、会话停止后回 stopped_failed、retry_node=dev、host retry 调用）；`requirement_run_action` 2 项通过；`workbench-ui-test.mjs` 54 passed（恢复态标签/空动作/提示、retry_node 文案、启动函数断言）；`node --check` 通过。
+- 部署/数据修复：待 Agent 0.41.159、宿主 0.2.23、WebXUI 0.3.226 构建安装后，再处理旧 run 数据；当前旧 dev 会话仍在运行，恢复态投影会在页面刷新后显示运行中/#06 实施中。

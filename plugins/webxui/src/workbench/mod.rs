@@ -320,6 +320,21 @@ fn tickets_list(
                 Some((effort, (id, title)))
             })
             .collect();
+    let latest_runs =
+        requirements::latest_runs_for_project(host, &project.id).unwrap_or_default();
+    let recoveries = requirements::active_recoveries(workbench, &latest_runs);
+    let recovery_ticket_by_effort: std::collections::BTreeMap<String, String> =
+        requirement_by_effort
+            .iter()
+            .filter_map(|(effort, (requirement_id, _))| {
+                let recovery = recoveries.get(requirement_id)?;
+                if recovery.stage != "dev" {
+                    return None;
+                }
+                let ticket_id = requirements::active_dev_ticket_id(&snapshot, effort)?;
+                Some((effort.clone(), ticket_id))
+            })
+            .collect();
     let active_by_ticket: std::collections::BTreeMap<(String, String), (String, Option<String>)> =
         flows::active_runs_for_project(host, bugfix::BUGFIX_FLOW_ID, &project.id)?
             .into_iter()
@@ -370,6 +385,12 @@ fn tickets_list(
                 if let Some(stage) = stage {
                     row["bugfix_stage"] = json!(stage);
                 }
+            }
+            if recovery_ticket_by_effort.get(slug) == Some(&ticket_id)
+                && row.get("status").and_then(Value::as_str) != Some("done")
+            {
+                row["status"] = json!("doing");
+                row["recovery_active"] = json!(true);
             }
             tickets.push(row);
         }

@@ -2969,6 +2969,120 @@ fn requirement_run_action_retries_failed_run_from_its_failed_node() {
     assert!(no_node_err.contains("没有可重试的失败节点"), "{no_node_err}");
 }
 
+#[test]
+fn running_managed_session_projects_recovery_status_and_current_dev_ticket() {
+    let paths = paths();
+    let agent = Arc::new(FakeAgent::default());
+    let tracker = FakeTracker::seeded(Value::Null);
+    let wb = Workbench::with_agent_tracker(&paths, agent.clone(), tracker.clone());
+    let host = FakeHost::default();
+    let (_created, _workspace) = create_project(&wb, &host, "complex");
+    let created = call_ok(
+        &wb,
+        &host,
+        "wb_requirements_create",
+        json!({"project_id": "p1", "body": "恢复状态"}),
+    );
+    let req_id = created["requirement"]["id"]
+        .as_str()
+        .expect("req id")
+        .to_string();
+    let started = call_ok(
+        &wb,
+        &host,
+        "wb_delivery_start",
+        json!({"project_id": "p1", "requirement_id": req_id}),
+    );
+    let effort = started["effort"].as_str().expect("effort").to_string();
+    tracker.set_snapshot(deck_snapshot(
+        &effort,
+        Some("# spec"),
+        &[
+            (6, "六", "todo", &[], None),
+            (7, "七", "todo", &[6], None),
+        ],
+    ));
+    let failed = json!({
+        "run_id": "run-recover",
+        "flow": "webxui.workbench.delivery",
+        "status": "failed",
+        "started_at": "2027-01-02T16:58:00Z",
+        "error": {"class": "implementation_error", "detail": "development 阶段仍有 2 张实施票未完成"},
+        "input": {"project_id": "p1", "requirement_id": req_id, "effort": effort},
+        "nodes": {
+            "require": {"state": "succeeded"},
+            "route": {"state": "succeeded", "output": {"next": "spec"}},
+            "tickets": {"state": "succeeded"},
+            "dev": {"state": "succeeded"},
+            "dev_check": {"state": "failed"}
+        }
+    });
+    *host.runs.lock().unwrap() = vec![json!({
+        "run_id": "run-recover",
+        "flow": "webxui.workbench.delivery",
+        "status": "failed",
+        "started_at": "2027-01-02T16:58:00Z"
+    })];
+    host.run_views
+        .lock()
+        .unwrap()
+        .insert("run-recover".to_string(), failed);
+    *agent.agent_sessions.lock().unwrap() = vec![json!({
+        "id": "session-dev",
+        "running": true,
+        "managed_work_unit_id": "wu-run-recover:dev:1"
+    })];
+
+    let listed = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    let requirement = &listed["requirements"][0];
+    assert_eq!(requirement["status"], json!("running"), "{requirement}");
+    assert_eq!(requirement["flow_active"], json!(true), "{requirement}");
+    assert!(requirement["flow_error"].is_null(), "{requirement}");
+    assert_eq!(requirement["flow_run"]["recovering"], json!(true));
+    assert_eq!(requirement["flow_run"]["recovery_stage"], json!("dev"));
+    assert_eq!(requirement["flow_run"]["status"], json!("running"));
+    assert_eq!(requirement["flow_run"]["current_step"], json!("development"));
+    assert_eq!(requirement["flow_run"]["steps"][3]["state"], json!("active"));
+    assert_eq!(requirement["related_tickets"][0]["id"], json!("6"));
+    assert_eq!(requirement["related_tickets"][0]["status"], json!("doing"));
+    assert_eq!(requirement["related_tickets"][1]["status"], json!("todo"));
+
+    let tickets = call_ok(&wb, &host, "wb_tickets_list", json!({"project_id": "p1"}));
+    let ticket6 = tickets["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ticket| ticket["id"] == json!("6"))
+        .unwrap();
+    assert_eq!(ticket6["status"], json!("doing"), "{ticket6}");
+    assert_eq!(ticket6["recovery_active"], json!(true));
+    assert_eq!(tracker.ticket_status(&effort, 6), "todo", "投影不得写回 Deck");
+
+    agent.agent_sessions.lock().unwrap()[0]["running"] = json!(false);
+    let listed = call_ok(&wb, &host, "wb_requirements_list", json!({"project_id": "p1"}));
+    let requirement = &listed["requirements"][0];
+    assert_eq!(requirement["status"], json!("stopped_failed"), "{requirement}");
+    assert_eq!(requirement["flow_run"]["status"], json!("failed"));
+    assert_eq!(requirement["flow_run"]["retry_node"], json!("dev"));
+    assert_eq!(
+        requirement["flow_error"]["message"],
+        json!("development 阶段仍有 2 张实施票未完成")
+    );
+    let retried = call_ok(
+        &wb,
+        &host,
+        "wb_requirement_run_action",
+        json!({"project_id": "p1", "requirement_id": req_id, "action": "retry"}),
+    );
+    assert_eq!(retried["node"], json!("dev"), "{retried}");
+    assert!(host
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|call| call == "retry_run:run-recover:dev"));
+}
+
 
 
 
