@@ -8,6 +8,7 @@
 import { bindDialogDismiss, closeDialog, openDialog } from "../dialogs.mjs";
 import { pluginUI } from "../plugin-ui.mjs";
 import { importedProjectSelection, matchWorkspaceProject } from "../workbench-model.mjs";
+import { deleteProjectFlowRuns, deleteProjectWithAgentRetry } from "../workbench-run-cleanup.mjs";
 import { createTreeFold } from "./tree-fold.js";
 import {
   applyDevelopmentMigrations,
@@ -2622,12 +2623,27 @@ async function renameComplexProject(project) {
 async function deleteComplexProject(project) {
   const ok = await confirmDialog({
     title: "删除项目",
-    text: `删除项目登记「${project.title || project.id}」？工作区文件、deck 历史与 flow run 都会保留；Agent 中对应的项目登记和该工作区的会话会一并删除（.scratch 保留）。`,
+    text: `删除项目登记「${project.title || project.id}」？将取消并删除该项目关联的 flow run（含运行中的），同时移除 Agent 中对应的项目登记和会话；工作区文件与 .scratch 保留。`,
   });
   if (!ok) return;
   setBusy(true);
   try {
-    const deleted = await invoke("wb_project_delete", { project_id: project.id });
+    const scope = await invoke("wb_flow_request_scope", { project_id: project.id });
+    const runIds = Array.isArray(scope?.run_ids) ? scope.run_ids : [];
+    const runCleanup = await deleteProjectFlowRuns({
+      runIds,
+      hostRequest: (path, init) => ui.hostRequest(path, init),
+    });
+    if (runCleanup.failed.length > 0) {
+      throw new Error(
+        `Flow 运行清理失败：${runCleanup.failed
+          .map((item) => `${item.runId}（${item.error}）`)
+          .join("；")}`,
+      );
+    }
+    const deleted = await deleteProjectWithAgentRetry({
+      invokeDelete: () => invoke("wb_project_delete", { project_id: project.id }),
+    });
     if (state.selected?.fileId === project.id) state.selected = null;
     state.expanded.delete(project.id);
     state.resources.delete(project.id);
@@ -2638,12 +2654,14 @@ async function deleteComplexProject(project) {
     const deletedSessions = Array.isArray(cleanup?.sessions_deleted)
       ? cleanup.sessions_deleted
       : [];
+    const runText =
+      runCleanup.deleted.length > 0 ? `、已删除 ${runCleanup.deleted.length} 条 flow run` : "";
     if (errors.length > 0) {
       toast(`已删除项目登记，但 Agent 清理失败：${errors[0]}`);
     } else if (removed.length > 0 || deletedSessions.length > 0) {
-      toast("已删除项目登记，并移除 Agent 中对应的项目登记与会话（工作区文件与 flow run 保留）", "success");
+      toast(`已删除项目登记${runText}，并移除 Agent 中对应的项目登记与会话（工作区文件与 .scratch 保留）`, "success");
     } else {
-      toast("已删除项目登记（未发现对应的 Agent 项目登记或会话；工作区文件与 flow run 保留）", "success");
+      toast(`已删除项目登记${runText}（未发现对应的 Agent 项目登记或会话；工作区文件与 .scratch 保留）`, "success");
     }
   } catch (error) {
     fail(error);

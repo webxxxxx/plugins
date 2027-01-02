@@ -1,8 +1,18 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T14:32:37Z",
+  "generated_at": "2027-01-02T14:55:24Z",
   "releases": [
+    {
+      "version": "0.3.221",
+      "released": "2027-01-02T14:55:24Z",
+      "notes": "- fix(webxui): 删除复杂项目清理 flow run 后，短暂等待 Agent 托管会话停止再删除项目（最多约 10 秒重试）"
+    },
+    {
+      "version": "0.3.220",
+      "released": "2027-01-02T14:42:24Z",
+      "notes": "- feat(webxui): 删除复杂项目时先取消并删除关联 delivery/bugfix flow run，再清理项目与 Agent 会话\n- fix(workbench): 项目仍有任一 flow run 时拒绝删除，避免残留孤儿 run 与请求历史"
+    },
     {
       "version": "0.3.219",
       "released": "2027-01-02T14:32:37Z",

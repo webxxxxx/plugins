@@ -1154,7 +1154,7 @@ fn delete_complex_project_blocked_by_running_agent_session() {
 }
 
 #[test]
-fn delete_complex_project_blocked_by_active_flow_run() {
+fn delete_complex_project_blocked_when_flow_runs_remain() {
     let paths = paths();
     let agent = Arc::new(FakeAgent::default());
     let wb = agent_workbench(&paths, agent.clone());
@@ -1181,8 +1181,30 @@ fn delete_complex_project_blocked_by_active_flow_run() {
         "wb_project_delete",
         json!({ "project_id": "p1" }),
     );
-    assert!(error.contains("未结束的流程"), "{error}");
+    assert!(error.contains("flow run"), "{error}");
     assert!(error.contains("run-active"), "{error}");
+    *host.runs.lock().unwrap() = vec![json!({
+        "run_id": "run-active",
+        "flow": "webxui.workbench.delivery",
+        "status": "succeeded",
+    })];
+    host.run_views.lock().unwrap().insert(
+        "run-active".to_string(),
+        json!({
+            "run_id": "run-active",
+            "flow": "webxui.workbench.delivery",
+            "status": "succeeded",
+            "input": { "project_id": "p1" },
+        }),
+    );
+    let terminal = call_err(
+        &wb,
+        &host,
+        "wb_project_delete",
+        json!({ "project_id": "p1" }),
+    );
+    assert!(terminal.contains("flow run"), "{terminal}");
+    assert!(terminal.contains("run-active"), "{terminal}");
     let listed = call_ok(&wb, &host, "wb_project_list", json!({}));
     assert_eq!(listed["total"], json!(1));
     assert!(agent.calls_named("session_delete").is_empty());
