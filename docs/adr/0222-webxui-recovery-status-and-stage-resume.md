@@ -45,3 +45,5 @@
 - 前端 `workbench-model.mjs`：`requirementRetryControl` 使用 `retry_node`；`flowRunStatusLabel` 恢复态显示“恢复执行中”；`flowRunActions` 恢复态返回空；`flowRunPauseHint` 提示按当前进度重试且不追加用户输入；RunView retry 文案区分“继续未完成阶段”。`workbench.js::startRequirementFlow` 使用 `retry_node` 并仍调用 `wb_requirement_run_action action=retry`。
 - 测试：WebXUI 新增 `running_managed_session_projects_recovery_status_and_current_dev_ticket` 通过；JS 测试 54 passed；`node --check` 通过。
 - WebXUI 版本 **0.3.226**；README、runbook 第 169 节、changelog、ADR-0222 同步。
+- 全量验证：WebXUI Rust **238 passed / 0 failed**；`workbench-ui-test.mjs` 54 passed；`node --check` 通过。部署：SPK 11,770,880 B，sha256 `03012b61fd3d7f2f624fde8075a836bba6475295584ee0981d634bda81867c01`；安装后 `webxui.exe` 与分支构建产物 sha256 一致，PID 5716 running。
+- 真实宿主验证：旧 dev 会话结束后，WebXUI 对 PdfCraft 需求返回 `retry_node=dev_check`（没有未完成票），`wb_requirement_run_action action=retry` 调宿主同 run 重试并返回 `node=dev_check`；`run-1798903374007-0` 的 `dev_check` succeeded，quality 阶段启动，需求 `waiting/flow_active=true`，未新建 run。恢复态需求/#06 doing 的页面投影由新增 Rust 单测覆盖（现场旧会话在本轮修复前已由 Agent 跑完并关闭 #06/#07）。

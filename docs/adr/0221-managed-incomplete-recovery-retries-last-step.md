@@ -51,4 +51,5 @@
 ## 验证记录
 
 - `cargo test --offline --bin agent managed::tests -- --test-threads=1`：30 passed（目标单测全部通过）。
-- 全量测试待合并前执行；运行中 Attempt 部署前检查见 runbook。
+- 全量 `cargo test --offline -- --test-threads=1`：**266 passed / 0 failed**（2027-01-03）。
+- 部署：Agent 0.41.159 SPK 12,654,080 B，sha256 `b5b47b89db107c70c6e0b595863192ccbba836974fcee36a33b0b9863661ed09`；安装后 `agent.exe` 与分支构建产物 sha256 一致，PID 4992 running。部署时没有运行中的托管 Attempt，未打断其他流程；旧 dev 会话此时已正常结束。
