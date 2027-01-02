@@ -18,6 +18,7 @@ mod finish;
 mod gate;
 mod policy;
 mod prompt;
+mod progress;
 mod protocol;
 mod recovery;
 mod requests;

@@ -3617,6 +3617,72 @@ fn delivery_check_requires_spec_pages_tickets_and_all_tickets_done() {
 }
 
 #[test]
+fn dev_segments_order_open_tickets_by_dependencies_and_render_one_prompt_per_ticket() {
+    let paths = paths();
+    let tracker = Arc::new(FakeTracker::seeded(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (1, "已完成", "done", &[], None),
+            (2, "依赖已完成票", "todo", &[1], None),
+            (3, "被四号票阻塞", "todo", &[4], None),
+            (4, "基础票", "todo", &[], None),
+            (5, "收尾票", "todo", &[3], None),
+        ],
+    )));
+    let wb = workbench_with_tracker(&paths, Arc::clone(&tracker));
+    let host = FakeHost::default();
+    let (_created, workspace) = create_project(&wb, &host, "complex");
+    let segments = call_ok(
+        &wb,
+        &host,
+        "wb_flow_dev_segments",
+        json!({
+            "project_id": "p1",
+            "effort": "demo-app",
+            "workspace": workspace.to_string_lossy(),
+        }),
+    );
+    assert_eq!(
+        segments["ticket_ids"],
+        json!(["2", "4", "3", "5"]),
+        "open tickets must follow blocked_by order, not only numeric order"
+    );
+    assert_eq!(segments["count"], json!(4));
+    let rows = segments["segments"].as_array().expect("segments");
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["ticket_id"], json!("2"));
+    assert_eq!(rows[0]["ticket_title"], json!("依赖已完成票"));
+    let task = rows[0]["task"].as_str().expect("rendered task");
+    assert!(task.contains("依赖已完成票"), "{task}");
+    assert!(task.contains("deck_issue_patch"), "{task}");
+    assert!(!task.contains("{{"), "{task}");
+    assert!(rows.iter().all(|row| row["ticket_id"] != json!("1")));
+
+    tracker.set_snapshot(deck_snapshot(
+        "demo-app",
+        Some("# spec"),
+        &[
+            (2, "环 A", "todo", &[3], None),
+            (3, "环 B", "todo", &[2], None),
+        ],
+    ));
+    let cycle = call_err(
+        &wb,
+        &host,
+        "wb_flow_dev_segments",
+        json!({
+            "project_id": "p1",
+            "effort": "demo-app",
+            "workspace": workspace.to_string_lossy(),
+        }),
+    );
+    assert!(cycle.contains("环"), "{cycle}");
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&paths.data);
+}
+
+#[test]
 fn flow_worktree_effort_scope_shares_serial_worktree_without_ticket() {
     let paths = paths();
     let wb = workbench(&paths);
@@ -3758,5 +3824,25 @@ fn delivery_flow_definition_is_acyclic_bound_and_has_stage_gates() {
         tickets_prompt["join"],
         json!("any"),
         "prototype and G1-skip branches converge at tickets_prompt"
+    );
+    let dev = nodes
+        .iter()
+        .find(|node| node["id"] == json!("dev"))
+        .expect("dev activity");
+    assert_eq!(
+        dev["in"]["segments"],
+        json!({"$from": "/nodes/dev_segments/out/segments"}),
+        "dev must run one managed turn per ticket"
+    );
+    assert!(
+        nodes.iter().any(|node| {
+            node["id"] == json!("dev_segments")
+                && node["uses"] == json!("webxui.wb_flow_dev_segments@0")
+        }),
+        "dev segments must be generated from dependency-ordered tickets"
+    );
+    assert!(
+        !nodes.iter().any(|node| node["id"] == json!("dev_prompt")),
+        "the old single all-tickets dev prompt must be retired"
     );
 }

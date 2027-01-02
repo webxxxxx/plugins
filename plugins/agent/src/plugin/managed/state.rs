@@ -202,6 +202,12 @@ pub(crate) struct ManagedWorkUnit {
     pub approval_grants: Vec<ApprovalGrant>,
     #[serde(default)]
     pub remembered_tools: Vec<String>,
+    /// 按票分段时当前（或下一次要执行的）segment 下标；跨 Attempt 保留。
+    #[serde(default)]
+    pub segment_index: usize,
+    /// 已渲染的分段 prompt；回答 Attempt 的输入可能只有 answers，需要从这里恢复分段列表。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segment_prompts: Vec<String>,
     #[serde(default)]
     pub created_at_ms: u64,
     #[serde(default)]
