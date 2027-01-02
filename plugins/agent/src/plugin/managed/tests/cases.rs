@@ -4,6 +4,7 @@ use super::support::*;
 use crate::plugin::managed::*;
 use crate::plugin::*;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -637,6 +638,89 @@ fn approval_policy_auto_human_grant_and_safe_write() {
     assert_eq!(
         std::fs::read_to_string(env.project.join("safe.txt")).expect("safe write"),
         "hello"
+    );
+}
+
+#[test]
+fn managed_policy_update_applies_to_waiting_unit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let first_args = exec_tool_arguments();
+    let second_args = {
+        let mut value: Value = serde_json::from_str(&first_args).expect("exec args");
+        value["description"] = json!("approval test second");
+        value.to_string()
+    };
+    let tool_results = Arc::new(AtomicUsize::new(0));
+    let tool_results_model = Arc::clone(&tool_results);
+    let model = start_model(move |_index, request| {
+        let (role, content) = last_message(request);
+        if role == "tool" {
+            if tool_results_model.fetch_add(1, Ordering::SeqCst) == 0 {
+                return tool_call_sse("call_exec_second", "exec", &second_args);
+            }
+            return text_sse("done");
+        }
+        if content.contains("UPDATE-POLICY") {
+            return tool_call_sse("call_exec_first", "exec", &first_args);
+        }
+        text_sse("done")
+    });
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let manual_policy = json!({
+        "stage": "development",
+        "policy": {"tools": {"auto_approve": false}}
+    });
+    let (unit, _) = env
+        .flow
+        .add_unit(with(manual_policy, base_input(&prompt, "UPDATE-POLICY")));
+    env.plugin.start_managed_worker();
+    wait_until("policy update unit waits", || {
+        env.flow.unit_state(&unit) == "waiting"
+    });
+    let group = env.flow.open_group(&unit).expect("approval group");
+    let updated = call_json(
+        &env.plugin,
+        "managed_policy_update",
+        &json!({
+            "workspace": env.project.to_string_lossy(),
+            "auto_approval": {
+                "version": 2,
+                "questions": {"stages": [], "mode": "recommended"},
+                "tools": {"auto_approve": true}
+            }
+        }),
+    );
+    assert_eq!(updated["ok"], json!(true), "{updated}");
+    assert_eq!(updated["updated_units"], json!(1), "{updated}");
+    let stored = env
+        .plugin
+        .managed
+        .unit_snapshot(&unit)
+        .expect("stored unit");
+    assert!(
+        stored.policy.expect("policy").tools.auto_approve,
+        "policy update should persist auto_approve=true"
+    );
+    env.flow
+        .answer_group(
+            &group.id,
+            "approve-policy-update",
+            json!({group.requests[0].clone(): {"decision": "approve", "remember": false}}),
+        )
+        .expect("approval answer");
+    wait_until("policy updated unit completed", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    assert!(
+        env.flow.open_group(&unit).is_none(),
+        "updated auto_approve should avoid a second approval request"
+    );
+    assert_eq!(
+        env.flow.unit(&unit).output.as_ref().expect("output")["text"],
+        json!("done")
     );
 }
 

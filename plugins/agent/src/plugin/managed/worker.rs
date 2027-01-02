@@ -445,6 +445,89 @@ impl AgentPlugin {
         .to_string())
     }
 
+    /// `managed_policy_update` 能力：把项目最新的自动审批设置同步到运行中的托管 WorkUnit。
+    pub(crate) fn managed_policy_update_capability(
+        &self,
+        arguments: &Value,
+    ) -> Result<String, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in object.keys() {
+            if !matches!(key.as_str(), "workspace" | "auto_approval") {
+                return Err(format!("unknown argument: {key}"));
+            }
+        }
+        let workspace = object
+            .get("workspace")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "managed_policy_update 需要 workspace".to_string())?;
+        let auto_approval = object
+            .get("auto_approval")
+            .ok_or_else(|| "managed_policy_update 需要 auto_approval".to_string())?;
+        if !auto_approval.is_object() {
+            return Err("auto_approval 必须是对象".to_string());
+        }
+        let template = parse_managed_policy(Some(auto_approval), None)?;
+        let project_key =
+            crate::plugin::project_registry::compare_key(std::path::Path::new(workspace));
+        let mut sessions = Vec::new();
+        let mut updated_ids = Vec::new();
+        {
+            let mut store = self
+                .managed
+                .store
+                .lock()
+                .expect("managed store lock poisoned");
+            let mut changed = false;
+            for (work_unit_id, unit) in store.work_units.iter_mut() {
+                if matches!(
+                    unit.status.as_str(),
+                    "completed" | "failed" | "cancelled"
+                ) {
+                    continue;
+                }
+                let Some(unit_workspace) = unit.workspace.as_deref() else {
+                    continue;
+                };
+                if !workspace_in_project(unit_workspace, &project_key) {
+                    continue;
+                }
+                let Some(existing_policy) = unit.policy.as_ref() else {
+                    continue;
+                };
+                let mut policy = template.clone();
+                policy.stage = existing_policy.stage.clone();
+                unit.policy = Some(policy);
+                unit.updated_at_ms = now_ms();
+                changed = true;
+                updated_ids.push(work_unit_id.clone());
+                sessions.push((unit.session_id.clone(), template.tools.auto_approve));
+            }
+            if changed {
+                self.managed.save_locked(&store);
+            }
+        }
+        let mut updated_gates = 0usize;
+        for (session_id, auto_approve) in sessions {
+            if let Ok(id) = parse_session_id(&session_id) {
+                if let Some(gate) = self.bridge.managed_gate(id, None) {
+                    gate.set_auto_approve(auto_approve);
+                    updated_gates += 1;
+                }
+            }
+        }
+        Ok(json!({
+            "ok": true,
+            "updated_units": updated_ids.len(),
+            "updated_gates": updated_gates,
+            "work_unit_ids": updated_ids,
+        })
+        .to_string())
+    }
+
     /// `managed_turn` 能力：flow activity 的绑定契约（effect write）；直接调用只做预检。
     pub(crate) fn managed_turn_capability(&self, arguments: &Value) -> Result<String, String> {
         let object = arguments
@@ -495,6 +578,25 @@ impl AgentPlugin {
             "note": "managed_turn 只经 flow worker 协议执行；直接调用只预检输入与固定 prompt",
         })
         .to_string())
+    }
+}
+
+fn workspace_in_project(unit_workspace: &str, project_key: &std::path::Path) -> bool {
+    let unit_key = crate::plugin::project_registry::compare_key(std::path::Path::new(
+        unit_workspace,
+    ));
+    #[cfg(windows)]
+    {
+        let unit = unit_key.to_string_lossy().to_ascii_lowercase();
+        let root = project_key.to_string_lossy().to_ascii_lowercase();
+        unit == root
+            || unit
+                .strip_prefix(&root)
+                .is_some_and(|rest| rest.starts_with('\\'))
+    }
+    #[cfg(not(windows))]
+    {
+        unit_key.starts_with(project_key)
     }
 }
 

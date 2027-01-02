@@ -69,7 +69,7 @@ pub(crate) fn arguments_preview(arguments: &Value, max_chars: usize) -> String {
 }
 
 pub(crate) struct ManagedApprovalGate {
-    policy: ManagedPolicy,
+    auto_approve: std::sync::atomic::AtomicBool,
     pending: StdMutex<Vec<PendingHumanApproval>>,
     grants: StdMutex<Vec<ApprovalGrant>>,
     remembered: StdMutex<Vec<String>>,
@@ -83,12 +83,17 @@ impl ManagedApprovalGate {
         remembered: Vec<String>,
     ) -> Self {
         Self {
-            policy,
+            auto_approve: std::sync::atomic::AtomicBool::new(policy.tools.auto_approve),
             pending: StdMutex::new(Vec::new()),
             grants: StdMutex::new(grants),
             remembered: StdMutex::new(remembered),
             cancel: StdMutex::new(None),
         }
+    }
+
+    pub(crate) fn set_auto_approve(&self, value: bool) {
+        self.auto_approve
+            .store(value, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(crate) fn set_cancel(&self, cancel: Arc<dyn Fn() + Send + Sync>) {
@@ -141,7 +146,10 @@ impl ManagedApprovalGate {
 
     /// 在 ApprovalBridge 既有会话策略判定之后调用；需要人工时入队、取消当前 turn 并返回 Defer。
     pub(crate) fn decide(&self, request: &ApprovalRequest) -> ApprovalDecision {
-        if self.policy.tools.auto_approve {
+        if self
+            .auto_approve
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
             return ApprovalDecision::Approve;
         }
         if is_safe_workspace_write(&request.tool_name, &request.arguments, &request.workspace) {
