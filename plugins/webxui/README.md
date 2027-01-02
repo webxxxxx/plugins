@@ -79,7 +79,7 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 - 折叠的 Flow 请求卡片只显示标题、类型与处理按钮（待处理时仅在设置了期限时显示期限，历史模式显示状态）；`flow/run/node/provider/工作单元/Attempt`、模板、负责人/角色与提交标识收进展开详情内默认折叠的「技术信息」区，卡片不再显示模板徽标与“无期限”。
 - 工具审批（kind=approval）的展开详情只显示标题（Agent 的标题约定为“批准工具调用：<工具名>”）、类型和批准/拒绝/remember/备注控件；只读历史显示同样的标题与答案摘要，不显示控件。`request.description` 里的工具参数 JSON 不再直接铺开，移入默认折叠的「技术信息」区（ADR-0192）。
 - question（kind=question）：多问题组折叠卡片显示「待回答 N 个问题」，展开后每题只显示题目标题与自定义题干，不重复渲染 Agent 拼在 description 里的选项/推荐块；选项只渲染一次，`schema.default` 推荐项带「推荐」徽标，多题显示 `1/N` 序号（ADR-0196）。
-- 历史（只读）审批卡片与详情按 `answer.decision` 显示「已通过」/「已拒绝」（同组混合为「部分通过」），答案以决定/remember/note 可读文案展示；历史 question 显示完整题目、自定义题干、全部选项（已选与推荐标记）和自由填写答案（ADR-0198）。
+- 历史（只读）审批卡片与详情按 `answer.decision` 显示「已通过」/「已拒绝」（同组混合为「部分通过」），答案以决定/remember/note 可读文案展示；历史 question 与 gate 显示完整题目、自定义题干、全部选项（已选项标记，question 保留推荐标记）和自由填写/返工意见（ADR-0198、ADR-0199）。gate 选项标签取 description 的 `- id: 文案`，不会把 `approve/rework` 覆盖成通用的「批准/拒绝」。
 - 待办/历史两个 tab 的 `.active` 与 `aria-selected` 由当前 mode 同步，点击刷新走后台任务，不被全局忙碌态拦截；提交成功提示为简短「已提交，等待 workflow 继续。」（不显示内部 group id）并在约 4 秒后自动消失，切换模式或打开请求组会清空提示；迟到答案等错误提示保留（ADR-0195）。
 - 上方「Flow 请求」通过同源 `hostRequest` 调用宿主 operator HTTP 面：`GET /api/v1/flow/requests`（pending 按游标翻页拉全；历史按页加载，底部「加载更多历史」继续取下一页）、`GET /api/v1/flow/requests/{id}?run=`（打开组时刷新每个成员）、`POST /api/v1/flow/requests/answer`（整组一次提交）。不按 provider 过滤，也不经插件保留服务 `flow`；Worker 仍只访问自己的 provider，recovery 只能 operator 回答。
 - 每个组按 `run_id + group_id` 合并；展开详情展示可编辑/只读答案摘要与默认折叠的「技术信息」（flow、run、node、provider、work_unit、attempt、模板、状态/期限、负责人/角色、submission_id 等）。打开组时按 `run + work_unit_id` 拉全该组全部成员并逐个 GET 刷新；只有组 `open` 且全体 `pending` 才允许提交。
