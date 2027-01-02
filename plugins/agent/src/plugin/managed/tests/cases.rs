@@ -1414,3 +1414,91 @@ fn managed_turn_step_limit_without_workspace_progress_opens_recovery() {
         "{recovery_request:?}"
     );
 }
+
+#[test]
+fn segmented_turn_answer_attempt_keeps_remaining_segments() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let question = question_text(
+        "ask-mode",
+        "选择方式",
+        &[("a", "方式 A"), ("b", "方式 B")],
+        Some(&["a"]),
+    );
+    let model = start_model(move |_index, request| {
+        let (role, content) = last_message(request);
+        if content.contains("[交互选择]") {
+            return text_sse("answered-first");
+        }
+        if role == "user" && content.contains("TICKET-ASK") {
+            return text_sse(&question);
+        }
+        if role == "user" && content.contains("TICKET-SECOND") {
+            return text_sse("second-done");
+        }
+        text_sse("unexpected")
+    });
+    let flow = FakeFlow::new(2);
+    let env = make_env(temp.path(), flow, model.base_url.clone());
+    write_prompt(&env, "workflow", "# workflow\n任务：{{task}}");
+    let prompt = resolve_prompt(&env, "workflow");
+    let policy = json!({
+        "stage": "triage",
+        "policy": {
+            "version": 1,
+            "gates": {"G1": false},
+            "questions": {"stages": ["development"], "mode": "recommended"},
+            "tools": {"auto_approve": false}
+        }
+    });
+    let input = with(
+        json!({
+            "segments": [
+                {"task": "TICKET-ASK"},
+                {"task": "TICKET-SECOND"},
+            ],
+            "max_model_steps": 8,
+        }),
+        with(policy, base_input(&prompt, "BASE")),
+    );
+    let (unit, _) = env.flow.add_unit(input);
+    env.plugin.start_managed_worker();
+    wait_until("segmented question waits", || {
+        env.flow.unit_state(&unit) == "waiting"
+    });
+    let group = env.flow.open_group(&unit).expect("open group");
+    assert_eq!(group.kind, "question");
+    let request_id = group.requests[0].clone();
+    let session_before = managed_session_id(&env, &unit).expect("session");
+    let stored_before_answer = env
+        .plugin
+        .managed
+        .unit_snapshot(&unit)
+        .expect("unit before answer");
+    assert_eq!(stored_before_answer.segment_prompts.len(), 2);
+    assert_eq!(stored_before_answer.segment_index, 0);
+    env.flow
+        .answer_group(
+            &group.id,
+            "segmented-answer",
+            json!({request_id: {"selected": ["b"]}}),
+        )
+        .expect("answer accepted");
+    wait_until("segmented unit completed after answer", || {
+        env.flow.unit_state(&unit) == "completed"
+    });
+    let output = env.flow.unit(&unit).output.expect("output");
+    assert_eq!(output["text"], json!("second-done"));
+    assert_eq!(output["segments"], json!(2));
+    assert_eq!(
+        managed_session_id(&env, &unit).as_deref(),
+        Some(session_before.as_str())
+    );
+    let requests = model_requests(&model);
+    assert_eq!(requests.len(), 3, "question, answer turn, then second segment");
+    assert!(requests[1]
+        .contains("[交互选择]"));
+    assert_eq!(
+        last_message(&requests[2]).1.contains("TICKET-SECOND"),
+        true
+    );
+}
