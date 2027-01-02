@@ -178,6 +178,25 @@ const rows = [
     schema: RECOVERY_SCHEMA,
   }),
   row({
+    id: "q-recovery-history",
+    group_id: "g-recovery-history",
+    run_id: "run-recovery-history",
+    run: "run-recovery-history",
+    work_unit_id: "wu-recovery-history",
+    kind: "recovery",
+    group_kind: "recovery",
+    title: "Recovery decision for activity dev",
+    description: "attempt att-wu-run-1:dev:1:2 failed: lease_lost — worker lease expired",
+    schema: RECOVERY_SCHEMA,
+    status: "resolved",
+    state: "resolved",
+    group_state: "resolved",
+    answer: { command: "retry" },
+    submission_id: "sub-recovery-history",
+    deadline_ms: NOW + 7200000,
+    deadline: NOW + 7200000,
+  }),
+  row({
     id: "q-gate",
     group_id: "g-gate",
     run_id: "run-gate",
@@ -611,6 +630,14 @@ try {
     ),
   );
   check(
+    "单问题待办不重复标题和类型",
+    await waitFor(`(() => {
+      const card = ${cardExpr("g-question")};
+      return !card?.querySelector('.wb-request-item-title') &&
+        !card?.querySelector('.wb-request-item > legend');
+    })()`),
+  );
+  check(
     "question 题干不重复显示生成块",
     await waitFor(`(() => {
       const description = ${cardExpr("g-question")}?.querySelector('.wb-request-description');
@@ -655,6 +682,7 @@ try {
       const item = card?.querySelector('.wb-request-item');
       const tech = card?.querySelector('.wb-request-tech');
       return Boolean(item) &&
+        !item.querySelector('.wb-request-item-title') &&
         !item.textContent.includes('参数：{}') &&
         Boolean(tech) &&
         !tech.open &&
@@ -679,6 +707,14 @@ try {
   check(
     "恢复命令非 mark_success 时隐藏 output",
     await evaluate(`${cardExpr("g-recovery")}.querySelector('[data-request-field-wrapper="output"]').hidden`),
+  );
+  check(
+    "单恢复待办不重复标题和类型",
+    await waitFor(`(() => {
+      const card = ${cardExpr("g-recovery")};
+      return !card?.querySelector('.wb-request-item-title') &&
+        !card?.querySelector('.wb-request-item > legend');
+    })()`),
   );
   await evaluate(`${cardExpr("g-recovery")}.querySelector('input[data-request-field="command"][value="mark_success"]').click()`);
   check(
@@ -724,7 +760,20 @@ try {
   await evaluate(`document.getElementById('wb-request-filter-history').click()`);
   check(
     "历史页加载已处理/已关闭组",
-    await waitFor(`document.querySelectorAll('#wb-flow-requests .wb-flow-request').length === 8`, 20000),
+    await waitFor(`document.querySelectorAll('#wb-flow-requests .wb-flow-request').length === 9`, 20000),
+  );
+  check(
+    "历史按宿主顺序倒序且已无加载更多",
+    await evaluate(`(() => {
+      const ids = [...document.querySelectorAll('#wb-flow-requests .wb-flow-request')]
+        .map((card) => card.dataset.groupId);
+      const count = document.getElementById('wb-flow-requests-count')?.textContent ?? '';
+      return ids[0] === 'g-recovery' &&
+        ids[1] === 'g-question' &&
+        ids[ids.length - 1] === 'g-string' &&
+        !document.getElementById('wb-flow-requests-more') &&
+        count.includes('共 9 组');
+    })()`),
   );
   check(
     "历史审批卡片区分通过与拒绝",
@@ -744,7 +793,7 @@ try {
   check(
     "历史页只读展示答案",
     await waitFor(
-      `(${cardExpr("g-string")}?.querySelector('.wb-request-answer')?.textContent ?? '').includes('"yes"')`,
+      `(${cardExpr("g-string")}?.querySelector('.wb-request-answer')?.textContent ?? '').trim() === 'yes'`,
     ),
   );
   check(
@@ -759,6 +808,8 @@ try {
       const readonly = card?.querySelector('.wb-request-readonly');
       const tech = card?.querySelector('.wb-request-tech');
       return Boolean(readonly) &&
+        !readonly.querySelector('.wb-request-item-title') &&
+        !readonly.textContent.includes('状态：') &&
         !readonly.textContent.includes('参数：{}') &&
         Boolean(tech) &&
         !tech.open &&
@@ -768,19 +819,20 @@ try {
   check(
     "历史审批详情显示已通过与可读答案",
     await waitFor(`(() => {
-      const readonly = ${cardExpr("g-approval")}?.querySelector('.wb-request-readonly');
-      return readonly?.textContent.includes('已通过') &&
-        readonly?.textContent.includes('决定：通过') &&
-        readonly?.textContent.includes('记住本工作单元授权：是');
+      const card = ${cardExpr("g-approval")};
+      const readonly = card?.querySelector('.wb-request-readonly');
+      return card?.querySelector('.wb-request-title-row')?.textContent.includes('已通过') &&
+        readonly?.textContent.includes('记住本工作单元授权：是') &&
+        !readonly?.textContent.includes('决定：通过');
     })()`),
   );
   await openGroup("g-denied");
   check(
     "历史拒绝审批详情显示已拒绝",
     await waitFor(`(() => {
-      const readonly = ${cardExpr("g-denied")}?.querySelector('.wb-request-readonly');
-      return readonly?.textContent.includes('已拒绝') &&
-        readonly?.textContent.includes('决定：拒绝') &&
+      const card = ${cardExpr("g-denied")};
+      const readonly = card?.querySelector('.wb-request-readonly');
+      return card?.querySelector('.wb-request-title-row')?.textContent.includes('已拒绝') &&
         readonly?.textContent.includes('备注：验证拒绝展示');
     })()`),
   );
@@ -791,7 +843,9 @@ try {
       const readonly = ${cardExpr("g-question")}?.querySelector('.wb-request-readonly');
       const options = [...(readonly?.querySelectorAll('.wb-option-readonly') ?? [])];
       const selected = options.filter((option) => option.classList.contains('is-selected'));
-      return readonly?.textContent.includes('选择发布节奏') &&
+      const card = ${cardExpr("g-question")};
+      return card?.querySelector('.wb-request-title')?.textContent === '选择发布节奏' &&
+        !readonly?.querySelector('.wb-request-item-title') &&
         options.length === 2 &&
         options.some((option) => option.textContent.includes('立即发布')) &&
         options.some((option) => option.textContent.includes('等测试完成')) &&
@@ -808,7 +862,10 @@ try {
       const readonly = ${cardExpr("g-gate")}?.querySelector('.wb-request-readonly');
       const options = [...(readonly?.querySelectorAll('.wb-option-readonly') ?? [])];
       const selected = options.filter((option) => option.classList.contains('is-selected'));
-      return readonly?.textContent.includes('G1 需求与规格确认') &&
+      const card = ${cardExpr("g-gate")};
+      return card?.querySelector('.wb-request-title')?.textContent === 'G1 需求与规格确认' &&
+        !readonly?.querySelector('.wb-request-item-title') &&
+        !readonly?.textContent.includes('G1 需求与规格确认') &&
         readonly?.textContent.includes('确认需求、规格与验收范围') &&
         options.length === 2 &&
         options.some((option) => option.textContent.includes('确认，进入下一阶段')) &&
@@ -818,6 +875,58 @@ try {
         selected[0].textContent.includes('已选') &&
         !readonly?.textContent.includes('"decision"') &&
         readonly?.textContent.includes('返工意见：保持现状');
+    })()`),
+  );
+  await openGroup("g-recovery-history");
+  check(
+    "历史 recovery 渲染命令选项与已选且无 JSON",
+    await waitFor(`(() => {
+      const card = ${cardExpr("g-recovery-history")};
+      const readonly = card?.querySelector('.wb-request-readonly');
+      const options = [...(readonly?.querySelectorAll('.wb-option-readonly') ?? [])];
+      const selected = options.filter((option) => option.classList.contains('is-selected'));
+      return card?.querySelector('.wb-request-title')?.textContent === 'Recovery decision for activity dev' &&
+        !readonly?.querySelector('.wb-request-item-title') &&
+        !readonly?.textContent.includes('状态：') &&
+        readonly?.textContent.includes('worker lease expired') &&
+        readonly?.querySelector('legend')?.textContent === '恢复动作' &&
+        options.length === 4 &&
+        options.some((option) => option.textContent.includes('重试 Attempt')) &&
+        options.some((option) => option.textContent.includes('取消 WorkUnit')) &&
+        selected.length === 1 &&
+        selected[0].textContent.includes('重试 Attempt') &&
+        selected[0].textContent.includes('已选') &&
+        !readonly?.textContent.includes('"command"');
+    })()`),
+  );
+  await openGroup("g-recovery");
+  check(
+    "历史 recovery 输出只在标签下显示一次",
+    await waitFor(`(() => {
+      const readonly = ${cardExpr("g-recovery")}?.querySelector('.wb-request-readonly');
+      const selected = [...(readonly?.querySelectorAll('.wb-option-readonly.is-selected') ?? [])];
+      return readonly?.textContent.includes('输出：') &&
+        readonly?.querySelector('.wb-request-answer')?.textContent.trim() === 'null' &&
+        selected.length === 1 &&
+        selected[0].textContent.includes('标记成功') &&
+        !readonly?.textContent.includes('"command"') &&
+        !readonly?.textContent.includes('{"');
+    })()`),
+  );
+  await openGroup("g-multi");
+  check(
+    "历史多问题保留逐题标题但不重复类型",
+    await waitFor(`(() => {
+      const card = ${cardExpr("g-multi")};
+      const readonly = card?.querySelector('.wb-request-readonly');
+      const titles = [...(card?.querySelectorAll('.wb-request-item-title') ?? [])];
+      const items = [...(card?.querySelectorAll('.wb-request-readonly') ?? [])];
+      const options = [...(card?.querySelectorAll('.wb-option-readonly') ?? [])];
+      return titles.map((item) => item.textContent).join(',') === '第一问,第二问' &&
+        items.length === 2 &&
+        items.every((item) => item.textContent.includes('状态：已处理') && !item.textContent.includes('· 问题')) &&
+        options.length === 4 &&
+        !card?.textContent.includes('选项：');
     })()`),
   );
   check("无控制台异常", consoleErrors.length === 0, consoleErrors);

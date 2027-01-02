@@ -273,6 +273,28 @@ test("groupRequests groups by run/group, preserves titles, projections and deadl
   assert.equal(approvals[0].title, "批准工具调用：write_file 等 2 项");
 });
 
+test("groupRequests can reverse the whole host order for history", () => {
+  const rows = [
+    question({ id: "q-1a", group_id: "g-1", run_id: "r-1", run: "r-1" }),
+    question({ id: "q-1b", group_id: "g-1", run_id: "r-1", run: "r-1" }),
+    question({ id: "q-2", group_id: "g-2", run_id: "r-1", run: "r-1" }),
+    question({ id: "q-3", group_id: "g-3", run_id: "r-2", run: "r-2" }),
+  ];
+  assert.deepEqual(
+    groupRequests(rows).map((group) => group.groupId),
+    ["g-1", "g-2", "g-3"],
+  );
+  const descending = groupRequests(rows, { order: "desc" });
+  assert.deepEqual(
+    descending.map((group) => group.groupId),
+    ["g-3", "g-2", "g-1"],
+  );
+  assert.deepEqual(
+    descending[2].requests.map((request) => request.id),
+    ["q-1a", "q-1b"],
+  );
+});
+
 test("template classification covers question, approval, gate, recovery and generic", () => {
   assert.equal(templateForRequest(question()), "question");
   assert.equal(templateForRequest(approval()), "approval");
@@ -439,6 +461,9 @@ test("question and approval answers validate and preserve exact field names", ()
 });
 
 test("recovery requires explicit output for mark_success and drops it for other commands", async () => {
+  const fields = describeRequestSchema(recovery()).fields;
+  assert.equal(fields.find((field) => field.name === "command").label, "恢复动作");
+  assert.equal(fields.find((field) => field.name === "output").label, "输出");
   const missing = buildRequestAnswer(recovery(), { fields: { command: "mark_success", output: "" } });
   assert.equal(missing.ok, false);
   assert.match(missing.errors.join(" "), /JSON/);
@@ -568,6 +593,24 @@ test("approval history labels distinguish approve, deny and mixed groups", () =>
   assert.match(formatApprovalAnswer(denied.answer), /决定：拒绝/);
   assert.match(formatApprovalAnswer(denied.answer), /备注：不要执行/);
   assert.equal(formatApprovalAnswer({}), "{}");
+  assert.equal(
+    formatApprovalAnswer({ decision: "approve" }, { includeDecision: false }),
+    "",
+  );
+  assert.match(
+    formatApprovalAnswer(
+      { decision: "approve", remember: true, note: "可以执行" },
+      { includeDecision: false },
+    ),
+    /记住本工作单元授权：是/,
+  );
+  assert.doesNotMatch(
+    formatApprovalAnswer(
+      { decision: "approve", remember: true, note: "可以执行" },
+      { includeDecision: false },
+    ),
+    /决定：/,
+  );
 });
 
 async function makeController(host) {
@@ -789,7 +832,7 @@ await testAsync("history filters pending rows and GET failure disables the form"
   assert.match(result.error, /加载|不存在|request missing/);
 });
 
-await testAsync("history loads one cursor page at a time and exposes load-more state", async () => {
+await testAsync("history loads all cursor pages and renders newest first", async () => {
   const host = new FakeHost([
     question({ id: "q-pending", group_id: "g-pending" }),
     question({
@@ -809,13 +852,12 @@ await testAsync("history loads one cursor page at a time and exposes load-more s
   ]);
   const controller = await makeController(host);
   await controller.refreshHistory({ silent: true });
-  assert.equal(controller.state.historyGroups.length, 1);
-  assert.equal(controller.state.historyHasMore, true);
-  await controller.loadMoreHistory({ silent: true });
-  assert.ok(host.calls.some((call) => call.url.searchParams.get("cursor") === "2"));
   assert.equal(controller.state.historyGroups.length, 2);
-  assert.equal(controller.state.historyHasMore, false);
-  assert.equal(controller.state.historyCursor, null);
+  assert.ok(host.calls.some((call) => call.url.searchParams.get("cursor") === "2"));
+  assert.equal(controller.state.historyGroups[0].groupId, "g-resolved");
+  assert.equal(controller.state.historyGroups[1].groupId, "g-cancelled");
+  assert.equal(controller.state.historyHasMore, undefined);
+  assert.equal(controller.loadMoreHistory, undefined);
 });
 
 console.log(`\n${passed} passed`);

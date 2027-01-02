@@ -247,14 +247,19 @@ export function describeRequestSchema(request) {
     const markRecommended = templateForRequest(request) === "question";
     const required = new Set(Array.isArray(schema.required) ? schema.required : []);
     const properties = isObject(schema.properties) ? schema.properties : {};
-    const fields = Object.entries(properties).map(([name, property]) =>
-      describeValueField(name, property, {
+    const template = templateForRequest(request);
+    const recovery = template === "recovery";
+    const fields = Object.entries(properties).map(([name, property]) => {
+      const field = describeValueField(name, property, {
         required: required.has(name),
         label: name,
         optionLabels,
         markRecommended,
-      }),
-    );
+      });
+      if (recovery && name === "command") field.label = "恢复动作";
+      if (recovery && name === "output") field.label = "输出";
+      return field;
+    });
     if (markRecommended) {
       const order = (field) =>
         field.name === "selected" ? 0 : field.name === "freeText" ? 2 : 1;
