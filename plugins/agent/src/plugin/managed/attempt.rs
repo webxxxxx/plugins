@@ -16,7 +16,7 @@ use crate::plugin::*;
 use agent_core::Message;
 
 /// 失败 Attempt 的日志摘要进入模型上下文，但不作为新的 user 消息。
-const FAILURE_CONTEXT_CHARS: usize = 8_000;
+const FAILURE_CONTEXT_CHARS: usize = 2_500;
 
 fn failed_attempt_context(record: Option<&AttemptRecord>) -> Vec<Message> {
     let error = record
@@ -32,6 +32,33 @@ fn failed_attempt_context(record: Option<&AttemptRecord>) -> Vec<Message> {
     vec![Message::system(format!(
         "[上一次 Attempt 失败]\n上一次执行失败。以下是上一 Attempt 记录的错误/日志摘要；请先核对并修复原因，不要重复已经成功的步骤：\n{clipped}"
     ))]
+}
+
+#[cfg(test)]
+mod failure_context_tests {
+    use super::*;
+
+    #[test]
+    fn failure_context_caps_the_error_text() {
+        let record = AttemptRecord {
+            error: Some("x".repeat(FAILURE_CONTEXT_CHARS + 200)),
+            ..Default::default()
+        };
+        let context = failed_attempt_context(Some(&record));
+        let text = &context[0].content;
+        assert!(text.contains("[上一次 Attempt 失败]"));
+        assert!(text.contains("错误日志已截断"));
+        assert!(
+            text.chars().count() < FAILURE_CONTEXT_CHARS + 200,
+            "the model receives only a bounded summary"
+        );
+    }
+
+    #[test]
+    fn failure_context_states_when_no_error_was_recorded() {
+        let context = failed_attempt_context(None);
+        assert!(context[0].content.contains("没有记录错误详情"));
+    }
 }
 
 pub(crate) struct PreparedFinish {
