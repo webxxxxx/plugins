@@ -34,7 +34,7 @@ WebxUI 页面、编辑器与**无 Node 的 A2UI 渲染**，作为一个标准 sv
 | `refine.max_duration_ms` | 1000–3600000 | 90000 | 单次自动运行超时（毫秒） |
 | `refine.round_interval_ms` | 0–30000 | 1200 | 相邻轮等待（毫秒） |
 | `workbench.serial_development` | `true` / `false` | `false` | 只影响显式调用 `wb_flow_worktree_prepare`/`integrate` 且 `scope=tickets` 的按票流程：开启后同一 effort 的按票调用复用 serial-session worktree。全链路 delivery flow 固定 `scope=effort`，不读取此开关 |
-| `workbench.default_workspace` | 绝对路径字符串 | `""`（未配置） | 新建项目未填写 workspace 时使用的默认根目录：项目落到 `<该目录>/<slug>-<8位hash>`，simple/complex 都适用；显式 workspace 仍优先。留空保持原行为：simple 项目用用户目录 `.webxui/projects`，complex 项目必须填写 workspace |
+| `workbench.default_workspace` | 绝对路径字符串 | `""`（未配置） | 新建项目未填写 workspace 时使用的默认根目录：项目落到 `<该目录>/<项目名>`（ASCII 小写、空格/符号转 `-`，中文保留），simple/complex 都适用；同名目录已存在时创建报错；显式 workspace 仍优先。留空保持原行为：simple 项目用用户目录 `.webxui/projects`，complex 项目必须填写 workspace |
 
 配置通过 `get_refine_config` 能力供编辑器读取；打开聊天时拉取一次，下一次自动运行生效。`workbench.max_model_steps` 配置已随旧 `agent.chat` pipeline 退役；旧配置中的该键会被忽略以兼容已有配置，不再生效，delivery flow 的 `managed_turn` 阶段在 flow JSON 中直接声明步数上限。其他非法键/类型由 `--check-config` 拒绝，保存配置时宿主会先跑校验；缺失配置文件时使用内置默认值。工作台 `serial_development` 读取失败时记录 warning 并回退 `false`；`default_workspace` 读取失败或不是绝对路径时，省略工作区的新建项目返回该配置错误，显式传入 workspace 的创建不受影响。主应用与工作台的新建项目弹窗通过 `wb_project_templates.default_workspace` 在 placeholder 显示默认工作区路径；未配置或无效时回退原提示，留空提交由后端决定默认目录或返回可读错误。
 

@@ -659,13 +659,53 @@ pub(crate) fn default_project_workspace(title: &str) -> Result<PathBuf, String> 
 
 /// 在配置的默认工作区根目录下为尚未指定 workspace 的新项目分配目录。
 pub(crate) fn default_workspace_under(root: &Path, title: &str) -> PathBuf {
-    root.join(project_dir_name(title))
+    root.join(workspace_dir_name(title))
 }
 
 fn project_dir_name(title: &str) -> String {
     let slug = slugify(title, "work");
     let suffix = &stable_hash(&format!("{title}|{slug}"))[..8];
     format!("{slug}-{suffix}")
+}
+
+/// 配置的默认工作区下直接使用项目名称：ASCII 字母数字转小写，空格/符号折成 `-`，
+/// 中文等非 ASCII 字母数字保留；最长 60 字符，空结果回退 `project`，Windows
+/// 保留名追加 `-project`。不附加哈希。
+fn workspace_dir_name(title: &str) -> String {
+    let mut name = String::new();
+    for ch in title.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            name.push(ch.to_ascii_lowercase());
+        } else if ch.is_alphanumeric() || ch == '_' || ch == '-' {
+            name.push(ch);
+        } else if !name.ends_with('-') && !name.is_empty() {
+            name.push('-');
+        }
+    }
+    let mut name: String = name
+        .trim_matches(|ch: char| ch == '-' || ch == ' ' || ch == '.')
+        .chars()
+        .take(60)
+        .collect();
+    name = name
+        .trim_matches(|ch: char| ch == '-' || ch == ' ' || ch == '.')
+        .to_string();
+    if name.is_empty() || name == "." || name == ".." {
+        name = "project".to_string();
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(&name)
+        .to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+    {
+        name.push_str("-project");
+    }
+    name
 }
 
 fn fnv1a(seed: u64, bytes: &[u8]) -> u64 {
@@ -1072,7 +1112,14 @@ pub fn create_project_with_default(
                 if !root.is_absolute() {
                     return Err("workbench.default_workspace 必须是绝对路径".to_string());
                 }
-                default_workspace_under(&root, &title)
+                let workspace = default_workspace_under(&root, &title);
+                if workspace.exists() {
+                    return Err(format!(
+                        "默认工作区目录已存在：{}；请修改项目标题或显式填写 workspace",
+                        workspace.display()
+                    ));
+                }
+                workspace
             }
             None if kind == "simple" => default_project_workspace(&title)?,
             None => {
@@ -1398,5 +1445,17 @@ mod tests {
 
         let _ = fs::remove_dir_all(&data);
         let _ = fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn workspace_dir_uses_project_name_without_hash() {
+        assert_eq!(workspace_dir_name("PdfCraft"), "pdfcraft");
+        assert_eq!(workspace_dir_name("  My  App  "), "my-app");
+        assert_eq!(workspace_dir_name("我的 App"), "我的-app");
+        assert_eq!(workspace_dir_name("???"), "project");
+        assert_eq!(workspace_dir_name("con"), "con-project");
+        assert_eq!(workspace_dir_name("com1"), "com1-project");
+        let long = "A".repeat(80);
+        assert_eq!(workspace_dir_name(&long).chars().count(), 60);
     }
 }

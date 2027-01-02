@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T13:46:50Z",
+  "generated_at": "2027-01-02T14:15:16Z",
   "releases": [
+    {
+      "version": "0.3.217",
+      "released": "2027-01-02T14:15:16Z",
+      "notes": "- fix(webxui): 默认工作区新建项目目录直接使用项目名，不再附加 8 位哈希\n- fix(workbench): 默认工作区目录重名时在创建前报错，不静默加后缀或复用已有目录"
+    },
     {
       "version": "0.3.216",
       "released": "2027-01-02T13:46:50Z",
