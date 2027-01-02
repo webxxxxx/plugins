@@ -485,6 +485,32 @@ test("requirement detail start control exposes pending, failed, active and block
   assert.equal(requirementRetryDisabled({ status: "completed" }, false), true);
 });
 
+test("requirement list and detail start/restart buttons use the provided onStart handler", () => {
+  const read = (name) =>
+    fs.readFileSync(new URL(`../package/payload/web/${name}`, import.meta.url), "utf8");
+  const requirements = read("workbench-requirements.mjs");
+  const app = read("workbench.js");
+  assert.doesNotMatch(
+    requirements,
+    /handlers\.onImplement\b/,
+    "需求启动/重试按钮不能调用未提供的 onImplement",
+  );
+  assert.match(
+    requirements,
+    /onClick: \(\) => handlers\.onStart\(requirement\)/,
+    "需求列表启动按钮必须调用 onStart",
+  );
+  assert.match(
+    requirements,
+    /retry\.onclick = \(\) => handlers\.onStart\?\.\(requirement\)/,
+    "需求详情重试按钮必须调用 onStart",
+  );
+  assert.ok(
+    (app.match(/\bonStart\(requirement\)/g) ?? []).length >= 2,
+    "workbench.js 的需求列表与详情处理器都必须提供 onStart",
+  );
+});
+
 test("detail stack returns to the originating detail", () => {
   const requirement = { type: "requirement", id: "req-0001" };
   const ticket = { type: "ticket", id: "1", effort: "demo-app" };

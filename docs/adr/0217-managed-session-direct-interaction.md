@@ -19,7 +19,7 @@
 ## 决策
 
 1. **托管会话开放直接交互**：
-   - 去掉 `view.managed` 造成的输入、发送、工具栏、消息交互只读；#313 初版保留非只读横幅，**#315 根据用户反馈移除常驻横幅**，把“打开 Flow 待办”降为顶栏仅托管主会话显示的紧凑“Flow 待办”按钮（G1–G4 gate 与 recovery 仍去 WebXUI）。
+   - 去掉 `view.managed` 造成的输入、发送、工具栏、消息交互只读；#313 初版保留非只读横幅，**#315 根据用户反馈移除常驻横幅**，把“打开 Flow 待办”降为顶栏仅托管主会话显示的按钮；**#317 改为 `taskList` 图标按钮**（G1–G4 gate 与 recovery 仍去 WebXUI）。
    - 公开 `chat` 不再拒绝 managed 会话；UI 的 chat/steer 请求显式携带 `session_id`。空闲时可启动普通用户回合；运行中可 `steer` 插话，普通用户回合的审批继续走现有 `approve`（托管审批不在普通审批桥中，互不影响）。
    - `cancel` 仍对 managed 会话禁用（避免把 flow Attempt 直接取消成 recovery）；Agent UI 对 managed 会话不显示停止按钮，只允许输入/插话。托管 Worker 若要启动模型回合而会话正被用户回合占用，等待会话空闲后继续；等待期间尊重 lease lost/cancel。
 
@@ -58,7 +58,8 @@
 - Agent UI：`agent.js` 移除 `blockManagedSend`，输入/发送/工具栏/问题卡片放开，managed 不显示停止按钮；`chat` 和 `steer` payload 显式带 `session_id`；收到 `data.flow_request` 时清除乐观 running、刷新会话与面板；面板通过递归 `setTimeout` 每 2 秒刷新（不使用 `setInterval`）。`agent-flow-requests.js` 仅聚合含 approval 且所有 kind 都在 question/approval 内的组，整组排除含 gate/recovery/未知 kind 的组；按 schema 渲染 question/approval 字段，`POST /api/v1/flow/requests/answer` 提交整组 answers。`index.html` 增加 `flow_requests` 容器，`agent-flow-requests.css` 为新面板样式。
 - 后续修订（#315，2027-01-03）：用户要求去掉顶部常驻状态条；移除 `managed_banner` 的 DOM/CSS/status 显隐逻辑，`managed_open_todo` 移入 `header_actions`，仅在托管主会话显示，文案为“Flow 待办”。顶栏 `status_text` 的“Flow 托管/运行中”状态保留。ui-dom 新增断言：横幅节点不存在、按钮位于 header_actions、直接会话隐藏、托管会话可点击并打开 `workbench.html?todo=1&workspace=...`。
 - 版本：Agent 0.41.155；changelog 0.41.155；README/runbook/WebXUI README 同步。`plugins/webxui` 代码未改；同一 flow RequestGroup 在 WebXUI 侧自动变 resolved。
-- 后续修订版本：Agent **0.41.156**（与 #314/ADR-0218 同一发布一起包含 #315 的横幅移除与 `Flow 待办` 顶栏按钮；见上文 #315 实现事实）。
+- 后续修订（#317，2027-01-03）：用户反馈文字按钮在固定 30x30 的 `header_actions` 按钮中被挤成竖排；`managed_open_todo` 改为 icon-only，`setupToolbarIcons()` 用现有 `configure` 配置 `taskList` 图标与 title/aria-label，HTML 清空文本。ui-dom 断言按钮含 SVG、无文本、位于 header_actions、托管主会话可见、直接会话隐藏、点击跳转不变。
+- 后续修订版本：Agent **0.41.157**（#317 与 #316 WebXUI 修复同分支发布；Agent 0.41.156 为 #314/#315 发布）。
 
 ## 验证记录
 

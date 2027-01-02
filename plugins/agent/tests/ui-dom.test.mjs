@@ -880,6 +880,8 @@ await runCheck(
         Boolean(todo) &&
         !todo.hidden &&
         Boolean(todo.closest('[data-agent-id="header_actions"]')) &&
+        Boolean(todo.querySelector('svg')) &&
+        todo.textContent.trim() === '' &&
         input?.disabled === false &&
         send?.disabled === false &&
         question &&
