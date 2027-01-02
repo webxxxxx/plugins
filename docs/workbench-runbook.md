@@ -1449,3 +1449,13 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 版本/文档：WebXUI 0.3.219；ADR-0213、README、runbook、changelog 同步。
 - 验证（分支 `feat/309`，2027-01-02）：WebXUI Rust 全量 **234 passed / 0 failed**；`workbench-requests-ui-test.mjs` **29 passed**；`flow-requests-smoke.mjs` **46/46 passed**；`workbench-ui-test.mjs` **52 passed**；`node --check`、JSON、`git diff --check` 通过。
 - 部署与真实宿主：构建安装 WebXUI 0.3.219（PID 20524，running）；安装二进制与请求 UI 三个模块、`workbench.js` 哈希与分支源码一致；manifest 0.3.219 含 `wb_flow_request_scope`；真实 PdfCraft 项目历史只剩当前 run `run-1798898971209-6` 的 2 组（已重试、3 个问题已回答），不再出现旧项目/旧 run 请求；独立 `todo=1` 历史仍全局显示 10 组，取消的 exec 工具审批徽标“已取消”，详情“（未提交答案 · 已取消）”，提示“该请求组已结束且未提交答案（已取消）”；无 console error。截图 `target/verify-309/history-pdfcraft.png`、`cancelled-approval.png`。
+
+## 163. 删除复杂项目时取消并删除 flow run（#310，ADR-0214）
+
+- 背景：用户要求删除复杂项目时 flow run 也删除。宿主 `DELETE /api/v1/runs/{id}` 只删终态 run，活跃 run 返回 409；`svcd.flow_run_delete` 未对 WebXUI 插件开放，插件后端不能直接调用；`flow_runs_clear` 是整条 flow 清空，不能用。
+- 实现：新增 `workbench-run-cleanup.mjs`；主应用 `deleteComplexProject` 先 `wb_flow_request_scope` 取项目 run_ids，逐个 GET 状态：活跃 run 先 `POST /api/v1/runs/{id}/cancel?reason=...` 并轮询至终态（默认 30 秒），再 `DELETE /api/v1/runs/{id}`；404 视为已删除；任何 run 失败/超时则中止并报错，不调用 `wb_project_delete`。成功后经 `deleteProjectWithAgentRetry` 调用 `wb_project_delete` 清理 Agent 项目登记与会话（#308）；若托管会话仍在停止导致返回“Agent 会话仍在运行”，最多重试 20 次×500ms（约 10 秒）。保留工作区与 `.scratch`。
+- 后端：`wb_project_delete` 的预检改为项目存在任一 flow run（含已结束）即拒绝，UI 删除前已清空 run；直接 API 调用需先用宿主 API 删除 run。错误信息给出 run 数量与示例 run_id。
+- UI：删除确认/成功提示说明会取消并删除关联 flow run、Agent 登记与会话，工作区与 `.scratch` 保留。
+- 版本/文档：WebXUI 0.3.221；ADR-0214、ADR-0212 后续修订、README、REFERENCE、changelog 同步。
+- 验证（分支 `feat/310`，2027-01-02）：WebXUI Rust 全量 **234 passed / 0 failed**；`workbench-run-cleanup-test.mjs` **6 passed**；请求单测 **29 passed**；工作台 UI **52 passed**；Flow 冒烟 **46/46 passed**；`node --check`、JSON、`git diff --check` 通过。
+- 部署与真实宿主：最终安装 WebXUI **0.3.221**（PID 20208，running；0.3.220 首次验证发现 run 删除后 Agent 会话仍在停止，加入 20×500ms 重试后升版）；安装的 `webxui.exe`、`projects/app.js`、`workbench-run-cleanup.mjs` 与分支源码哈希一致。临时项目 `verify310proj` 启动 delivery run `run-1798901797144-3`（parked）后，用安装版 helper 取消并删除 run（`deleted/cancelled=[run-1798901797144-3]`，`failed=[]`）；按前端重试策略调用 `wb_project_delete`：前 5 次因“Agent 会话仍在运行”被拒，第 6 次成功并删除会话 `session-1798901797719599405`；最终 run 404、run 的 flow requests 为 0、WebXUI 与 Agent 项目登记均消失、该 workspace 会话 0、工作区与 `.scratch` 保留、Agent 会话总数回到 6；临时项目/目录清理。用户 PdfCraft 与 run `run-1798898971209-6` 未受影响。验证以 helper/API 执行，app.js 调用顺序与重试由单测覆盖。

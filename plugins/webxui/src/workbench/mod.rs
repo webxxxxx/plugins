@@ -59,20 +59,31 @@ pub(crate) fn project_workspace(paths: &crate::components::Paths, project_id: &s
     Ok(store::project(paths, project_id)?.workspace)
 }
 
-/// 删除项目前确认 delivery/bugfix 没有活跃 run；有则要求先取消，避免删除会话破坏流程。
-fn ensure_no_active_project_runs(host: &dyn FlowHost, project_id: &str) -> Result<(), String> {
+/// 删除项目前确认 delivery/bugfix 没有残留 run（含已结束）；项目页删除会先清理 run，
+/// 直接 API 调用遇到 run 时拒绝，避免留下孤儿 run 与请求历史。
+fn ensure_no_project_runs(host: &dyn FlowHost, project_id: &str) -> Result<(), String> {
+    let mut total = 0usize;
+    let mut first: Option<(String, String)> = None;
     for flow in [delivery::DELIVERY_FLOW_ID, bugfix::BUGFIX_FLOW_ID] {
-        let runs = flows::active_runs_for_project(host, flow, project_id)
-            .map_err(|error| format!("检查活跃 flow 失败：{error}"))?;
-        if let Some(run) = runs.first() {
-            let run_id = run
-                .get("run_id")
-                .and_then(Value::as_str)
-                .unwrap_or("?");
-            return Err(format!(
-                "项目还有未结束的流程（{flow} / {run_id}），请先在对应需求或缺陷中取消流程后再删除项目"
-            ));
+        let runs = flows::all_runs_for_project(host, flow, project_id)
+            .map_err(|error| format!("检查项目 flow run 失败：{error}"))?;
+        total += runs.len();
+        if first.is_none() {
+            if let Some(run) = runs.first() {
+                let run_id = run
+                    .get("run_id")
+                    .or_else(|| run.get("id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("?")
+                    .to_string();
+                first = Some((flow.to_string(), run_id));
+            }
         }
+    }
+    if let Some((flow, run_id)) = first {
+        return Err(format!(
+            "项目还有 {total} 条 flow run（如 {flow} / {run_id}）；请通过项目页删除项目以同时取消并删除 flow run，或先通过宿主 flow API 删除"
+        ));
     }
     Ok(())
 }
@@ -157,7 +168,7 @@ pub fn call(
             let project_id = require_string(object, "project_id")?;
             let project = store::project(paths, project_id)?;
             if project.kind == "complex" {
-                ensure_no_active_project_runs(host, &project.id)?;
+                ensure_no_project_runs(host, &project.id)?;
                 agent_cleanup::preflight_agent_sessions(
                     workbench,
                     &project.workspace.to_string_lossy(),
