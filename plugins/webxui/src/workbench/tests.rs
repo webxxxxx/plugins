@@ -1689,6 +1689,7 @@ fn project_templates_catalog_lists_frontends_backends_and_defaults() {
     let catalog = call_ok(&wb, &host, "wb_project_templates", json!({}));
     assert_eq!(catalog["defaults"]["frontend"], json!("svelte"));
     assert_eq!(catalog["defaults"]["backend"], json!("rust"));
+    assert_eq!(catalog["default_workspace"], json!(""));
     let frontends = catalog["frontends"].as_array().expect("frontends");
     let svelte = frontends
         .iter()
@@ -1718,6 +1719,36 @@ fn project_templates_catalog_lists_frontends_backends_and_defaults() {
         .expect("c backend");
     assert_eq!(c["default"], json!(false));
     assert_eq!(c["language"], json!("c"));
+}
+
+#[test]
+fn project_templates_catalog_includes_configured_default_workspace() {
+    let paths = paths();
+    let mut wb = workbench(&paths);
+    let config = temp_dir("template-config");
+    let config_file = config.join("config.json");
+    wb.set_config_path(Some(config_file.clone()));
+    let host = FakeHost::default();
+
+    fs::write(
+        &config_file,
+        r#"{"workbench":{"default_workspace":"D:\\work\\projects"}}"#,
+    )
+    .unwrap();
+    let catalog = call_ok(&wb, &host, "wb_project_templates", json!({}));
+    assert_eq!(catalog["default_workspace"], json!(r"D:\work\projects"));
+
+    fs::write(
+        &config_file,
+        r#"{"workbench":{"default_workspace":"relative\\projects"}}"#,
+    )
+    .unwrap();
+    let catalog = call_ok(&wb, &host, "wb_project_templates", json!({}));
+    assert_eq!(catalog["default_workspace"], json!(""));
+
+    fs::write(&config_file, "not json").unwrap();
+    let catalog = call_ok(&wb, &host, "wb_project_templates", json!({}));
+    assert_eq!(catalog["default_workspace"], json!(""));
 }
 
 #[test]

@@ -1412,3 +1412,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 版本：WebXUI 0.3.215。
 - 验证（分支 `feat/305`，2027-01-02）：WebXUI Rust 全量 **225 passed / 0 failed**；工作台 UI **52 passed**；`node --check`、JSON、flow validate、`git diff --check` 通过。
 - 部署与真实宿主：构建安装 WebXUI 0.3.215（PID 20076，running）；安装的 `webxui.exe`、`projects/app.js` 与分支源码哈希一致；临时 complex 项目 `verify305proj` 经 `agent.project_open` 登记为 Agent 项目 `workspace` 后调用 `wb_project_delete`，响应 `agent_cleanup={matched:1, removed:["workspace"], errors:[], sessions_kept:true}`；WebXUI/Agent 列表均不再含该项目登记，工作区、`.scratch`、`.workbench/project.json` 保留；临时目录已清理。未在该临时项目创建 Agent 会话。
+
+## 159. 主应用新建项目弹窗使用默认工作区（#306，ADR-0210）
+
+- 背景：主应用「新建项目」弹窗对复杂项目留空工作区仍在前端报“复杂项目需要工作区绝对路径”，且 placeholder 固定为 `D:\work\my-app`；之前 #304 只改了工作台表单。
+- 实现：`wb_project_templates` 响应增加 `default_workspace`（配置的绝对路径，未配置/读取失败/非绝对路径为空串）；主应用 `newProject` 弹窗用其设置工作区 placeholder，复杂项目留空不再前端拦截而是省略 `workspace` 提交给 `wb_project_create`；工作台 `loadProjectTemplates` 同步更新 `#wb-workspace` placeholder。
+- 文档/版本：WebXUI 0.3.216；ADR-0210、README、manifest 描述、changelog 同步。
+- 验证（分支 `feat/306`，2027-01-02）：WebXUI Rust 全量 **226 passed / 0 failed**；工作台 UI **52 passed**；`node --check`、JSON、flow validate、`git diff --check` 通过。
+- 部署与真实宿主：构建安装 WebXUI 0.3.216（PID 11372，running）；安装的 `webxui.exe`、`projects/app.js`、`workbench.js` 与分支源码哈希一致；临时配置默认工作区为 `target\verify-306\workspace-root` 后，真实主应用弹窗 placeholder 显示该路径，复杂项目留空工作区提交后创建于 `verify-306-dialog-0f685796`（`.workbench/project.json` 存在），无 console error；临时项目已删除、目录清理、活动配置按备份原字节恢复（保留用户已设置的 `default_workspace=D:\learn\harmess_workspace\plugins\plugins`）。截图 `target/verify-306/dialog.png`。

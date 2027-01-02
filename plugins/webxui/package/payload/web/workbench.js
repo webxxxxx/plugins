@@ -1445,6 +1445,14 @@ async function loadProjectTemplates() {
   try {
     const catalog = await call("wb_project_templates");
     const defaults = catalog?.defaults || {};
+    const defaultWorkspace =
+      typeof catalog?.default_workspace === "string" ? catalog.default_workspace.trim() : "";
+    const workspaceInput = $("wb-workspace");
+    if (workspaceInput) {
+      workspaceInput.placeholder = defaultWorkspace
+        ? defaultWorkspace
+        : "留空使用默认工作区，或填写 D:\\work\\my-app";
+    }
     for (const [key, select] of [
       ["frontend", frontendSelect],
       ["backend", backendSelect],
