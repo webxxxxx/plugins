@@ -316,7 +316,7 @@ struct SessionOverride {
     /// 不切换全局 active preset；缺省继续跟随 active preset。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tool_profile: Option<String>,
-    /// flow 托管会话标记；带此标记的会话只能经 flow 回答（ADR-0187）。
+    /// flow 托管会话标记；flow 驱动 worker，用户也可直接对话，待办写回 flow（ADR-0217）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     managed: Option<managed::ManagedSessionMarker>,
 }
@@ -551,6 +551,9 @@ enum ChatStart {
         refresh_transcript_on_start: bool,
     },
     Steered {
+        session_id: SessionId,
+    },
+    FlowAnswered {
         session_id: SessionId,
     },
 }

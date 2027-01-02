@@ -1366,7 +1366,22 @@ pub(crate) fn make_env(temp: &Path, flow: FakeFlow, base_url: String) -> TestEnv
                 return Err(PluginError::Failed(format!("injected failure for {full}")));
             }
             if service == "flow" {
-                flow_client.call(capability, &arguments)
+                if capability == "requests.answer" {
+                    let group_id = arguments
+                        .get("group_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let submission_id = arguments
+                        .get("submission_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let answers = arguments.get("answers").cloned().unwrap_or(Value::Null);
+                    flow_client
+                        .answer_group(group_id, submission_id, answers)
+                        .map_err(PluginError::Failed)
+                } else {
+                    flow_client.call(capability, &arguments)
+                }
             } else {
                 match capability {
                     "services" => Ok(json!({"services": []})),

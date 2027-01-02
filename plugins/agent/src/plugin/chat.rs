@@ -184,8 +184,18 @@ impl AgentPlugin {
         let started = self.runtime.block_on(async {
             let session = self.resolve_chat_session(requested_session).await?;
             let session_id = session.id();
-            if self.session_is_managed(session_id) {
-                return Err("flow 托管会话只能通过 flow 回答；不能直接 chat".to_string());
+            // 托管会话里的 flow question 卡片提交：写回同一个 RequestGroup，不启动普通回合。
+            if self.session_is_managed(session_id) && !interaction_responses.is_empty() {
+                if self
+                    .answer_managed_question_from_ui(
+                        session_id,
+                        &interaction_responses,
+                        !original_prompt.trim().is_empty() || !attachments.is_empty(),
+                    )
+                    .await?
+                {
+                    return Ok(ChatStart::FlowAnswered { session_id });
+                }
             }
             let workspace_canon = std::fs::canonicalize(session.workspace())
                 .map_err(|error| format!("当前项目工作区不可用：{error}"))?;
@@ -498,6 +508,14 @@ impl AgentPlugin {
                 "session_id": session_id.to_string(),
             })
             .to_string()),
+            ChatStart::FlowAnswered { session_id } => Ok(json!({
+                "ok": true,
+                "accepted": true,
+                "answered": true,
+                "flow_request": true,
+                "session_id": session_id.to_string(),
+            })
+            .to_string()),
             ChatStart::Started {
                 session,
                 run,
@@ -568,6 +586,11 @@ impl AgentPlugin {
         }
         let requested = optional_session_id(object)?;
         self.runtime.block_on(async {
+            if let Some(id) = requested {
+                if self.session_is_managed(id) {
+                    return Err("flow 托管会话只能由 flow 取消；不能直接 cancel".to_string());
+                }
+            }
             let state = self.state.lock().await;
             let (session, session_id) = match requested {
                 None => {
@@ -582,11 +605,6 @@ impl AgentPlugin {
                 }
             };
             if let Some(session) = session {
-                if let Some(id) = session_id {
-                    if self.session_is_managed(id) {
-                        return Err("flow 托管会话只能由 flow 取消；不能直接 cancel".to_string());
-                    }
-                }
                 session.cancel_runs();
                 if let Some(id) = session_id {
                     self.bridge.clear_pending_for_session(id);

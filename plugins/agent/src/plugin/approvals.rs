@@ -402,11 +402,6 @@ impl AgentPlugin {
             }
             Some(_) => return Err("session_id must be a session id string".to_string()),
         };
-        if let Some(id) = requested_session {
-            if self.session_is_managed(id) {
-                return Err("flow 托管会话的审批只能通过 flow Request 回答".to_string());
-            }
-        }
         let tool_call_id = object
             .get("tool_call_id")
             .and_then(Value::as_str)

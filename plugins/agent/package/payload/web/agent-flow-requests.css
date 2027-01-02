@@ -1,0 +1,103 @@
+/* Flow 托管会话内联审批/混合待办面板（ADR-0217）。 */
+.agent-flow-requests {
+  flex: 0 0 auto;
+  max-height: 42vh;
+  overflow-y: auto;
+  padding: 10px 16px;
+  border-top: 1px solid #e5e7eb;
+  background: #f8fafc;
+  display: grid;
+  gap: 10px;
+}
+.agent-flow-requests[hidden] { display: none; }
+.agent-flow-requests-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #1f2937;
+}
+.agent-flow-requests-head span { color: #6b7280; font-size: 12px; }
+.agent-flow-request {
+  border: 1px solid #dbe3ef;
+  border-radius: 10px;
+  background: #ffffff;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+.agent-flow-request-head { font-size: 14px; color: #1f2937; }
+.agent-flow-request-item {
+  border-top: 1px solid #eef2f7;
+  padding-top: 8px;
+  display: grid;
+  gap: 6px;
+}
+.agent-flow-request-item:first-of-type { border-top: 0; padding-top: 0; }
+.agent-flow-request-title { font-weight: 600; font-size: 13px; color: #111827; }
+.agent-flow-description {
+  white-space: pre-wrap;
+  color: #4b5563;
+  font-size: 12px;
+  line-height: 1.45;
+  max-height: 120px;
+  overflow: auto;
+}
+.agent-flow-field { display: grid; gap: 4px; }
+.agent-flow-field-label { font-size: 12px; font-weight: 600; color: #374151; }
+.agent-flow-required { color: #dc2626; }
+.agent-flow-input,
+.agent-flow-textarea {
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+  background: #ffffff;
+  color: #111827;
+}
+.agent-flow-textarea { resize: vertical; min-height: 48px; }
+.agent-flow-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-flow-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #dbe3ef;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 12px;
+  background: #f9fafb;
+  cursor: pointer;
+}
+.agent-flow-option:has(input:checked) { border-color: #4f8df7; background: #eef4ff; }
+.agent-flow-check { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.agent-flow-submit {
+  justify-self: start;
+  border: 1px solid #4f8df7;
+  background: #4f8df7;
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.agent-flow-submit:disabled { opacity: 0.6; cursor: default; }
+.agent-flow-error { color: #b91c1c; font-size: 12px; white-space: pre-wrap; }
+
+html[data-theme="dark"] .agent-flow-requests { background: #111827; border-color: #374151; }
+html[data-theme="dark"] .agent-flow-requests-head,
+html[data-theme="dark"] .agent-flow-request-head,
+html[data-theme="dark"] .agent-flow-request-title { color: #f3f4f6; }
+html[data-theme="dark"] .agent-flow-requests-head span,
+html[data-theme="dark"] .agent-flow-description { color: #9ca3af; }
+html[data-theme="dark"] .agent-flow-request { background: #1f2937; border-color: #374151; }
+html[data-theme="dark"] .agent-flow-request-item { border-color: #374151; }
+html[data-theme="dark"] .agent-flow-field-label { color: #d1d5db; }
+html[data-theme="dark"] .agent-flow-input,
+html[data-theme="dark"] .agent-flow-textarea { background: #111827; color: #f3f4f6; border-color: #4b5563; }
+html[data-theme="dark"] .agent-flow-option { background: #111827; border-color: #4b5563; }
+html[data-theme="dark"] .agent-flow-option:has(input:checked) { background: #1e3a8a; border-color: #60a5fa; }
+html[data-theme="dark"] .agent-flow-error { color: #fca5a5; }

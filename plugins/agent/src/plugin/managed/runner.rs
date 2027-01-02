@@ -9,6 +9,7 @@ use super::progress::workspace_fingerprint;
 use super::protocol::{finish_arguments, truncate_output_text, Grant};
 use super::requests::{build_request_group, parse_pending_questions};
 use super::stage_gate::build_gate_group;
+use super::start_wait::{start_managed_turn_when_idle, StartWait};
 use super::state::*;
 use super::turn::{ManagedTurnCompleted, ManagedTurnRequest};
 use super::worker::{send_finish, FinishOutcome};
@@ -90,6 +91,27 @@ fn run_segment_start(
         })
 }
 
+fn cancelled_finish(
+    session_id: SessionId,
+    gate: &ManagedApprovalGate,
+    last_turn_id: Option<String>,
+) -> PreparedFinish {
+    PreparedFinish {
+        status: "cancelled",
+        output: None,
+        error: None,
+        request_group: None,
+        pending: None,
+        grants: gate.grants(),
+        remembered: gate.remembered(),
+        unit_status: "cancelled".to_string(),
+        outcome: "cancelled".to_string(),
+        error_text: None,
+        session_id: Some(session_id),
+        turn_id: last_turn_id,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_turns_for_attempt(
     plugin: &AgentPlugin,
@@ -158,10 +180,28 @@ pub(crate) fn run_turns_for_attempt(
             .workspace
             .as_deref()
             .and_then(workspace_fingerprint);
-        let started = plugin.runtime.block_on(plugin.managed_start_turn(request));
-        let started = match started {
-            Ok(started) => started,
-            Err(failure) => {
+        let started = match start_managed_turn_when_idle(plugin, lease, session_id, &request) {
+            StartWait::Started(started) => started,
+            StartWait::Lost => {
+                mark_attempt_interrupted(
+                    plugin,
+                    work_unit_id,
+                    attempt_id,
+                    last_turn_id.as_deref(),
+                    "lease lost while waiting for session",
+                );
+                plugin.bridge.remove_managed_gate(session_id);
+                return None;
+            }
+            StartWait::CancelRequested => {
+                plugin.bridge.remove_managed_gate(session_id);
+                return Some(cancelled_finish(
+                    session_id,
+                    &gate,
+                    last_turn_id,
+                ));
+            }
+            StartWait::Failed(failure) => {
                 plugin.bridge.remove_managed_gate(session_id);
                 return Some(prepared_failure(
                     &unit,
@@ -212,20 +252,7 @@ pub(crate) fn run_turns_for_attempt(
         }
         if lease.cancel_requested.load(Ordering::Acquire) {
             plugin.bridge.remove_managed_gate(session_id);
-            return Some(PreparedFinish {
-                status: "cancelled",
-                output: None,
-                error: None,
-                request_group: None,
-                pending: None,
-                grants: gate.grants(),
-                remembered: gate.remembered(),
-                unit_status: "cancelled".to_string(),
-                outcome: "cancelled".to_string(),
-                error_text: None,
-                session_id: Some(session_id),
-                turn_id: last_turn_id,
-            });
+            return Some(cancelled_finish(session_id, &gate, last_turn_id));
         }
         if done.status != "completed"
             && done

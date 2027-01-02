@@ -103,7 +103,7 @@ WebXUI 作为 provider 通过 `svcd.call` 的保留服务 `flow` 执行领域动
 
 实现分为纯逻辑/schema/控件/控制器/视图：`package/payload/web/workbench-requests-model.mjs`（分组、模板、答案/错误文案）、`workbench-request-schema.mjs`（schema 子集、初值、校验与单条答案）、`workbench-request-fields.mjs`（控件渲染）、`workbench-dom.mjs`（DOM 构造助手）、`workbench-requests-controller.mjs`（HTTP 编排、分页、幂等提交、刷新）、`workbench-requests-view.mjs`（DOM 渲染与事件）；`workbench.js` 只接线。宿主需包含 operator Request HTTP 面。
 
-Agent 受管会话在 Agent 页面显示「Flow 托管 · 只读」：输入区与 question 卡片不可直接回答；header 的「打开 Flow 待办」通过 `POST /api/v1/plugins/webxui/ui-token` 取得插件 URL 并打开 `workbench.html?todo=1&workspace=<当前会话工作区>`，关闭待办后回首页并打开对应复杂项目。非受管会话、直接 Agent 聊天与编辑器 refine 不受影响（ADR-0189、ADR-0191）。
+Agent 受管会话在 Agent 页面可**直接对话**（#313/ADR-0217）：纯 question 待办在 Agent question 卡片回答并写回同一 flow RequestGroup；含 approval 的混合待办组在 Agent 会话内「Flow 待办」面板整组提交；G1–G4 gate 与 recovery 仍通过 header 的「打开 Flow 待办」去 WebXUI（`POST /api/v1/plugins/webxui/ui-token` 后打开 `workbench.html?todo=1&workspace=<当前会话工作区>`，关闭待办后回首页并打开对应复杂项目）。非受管会话、直接 Agent 聊天与编辑器 refine 不受影响（ADR-0189、ADR-0191、ADR-0217）。
 
 ## 项目设置与自动审批
 
