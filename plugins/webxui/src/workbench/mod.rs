@@ -71,7 +71,18 @@ pub fn call(
         .ok_or_else(|| "arguments must be a JSON object".to_string())?;
     let paths = workbench.paths();
     match name {
-        "wb_project_templates" => crate::project_templates::catalog(),
+        "wb_project_templates" => {
+            let mut catalog = crate::project_templates::catalog()?;
+            let default_workspace = workbench
+                .default_workspace()
+                .ok()
+                .flatten()
+                .filter(|path| path.is_absolute())
+                .map(|path| path.to_string_lossy().to_string())
+                .unwrap_or_default();
+            catalog["default_workspace"] = json!(default_workspace);
+            Ok(catalog)
+        }
         "wb_project_create" => {
             store::create_project_with_default(paths, arguments, || workbench.default_workspace())
         }

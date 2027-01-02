@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T13:23:20Z",
+  "generated_at": "2027-01-02T13:46:50Z",
   "releases": [
+    {
+      "version": "0.3.216",
+      "released": "2027-01-02T13:46:50Z",
+      "notes": "- fix(webxui): 主应用新建项目弹窗不填工作区不再报错，复杂项目使用配置的默认工作区\n- feat(workbench): wb_project_templates 返回 default_workspace，新建项目弹窗 placeholder 显示默认工作区路径"
+    },
     {
       "version": "0.3.215",
       "released": "2027-01-02T13:23:20Z",

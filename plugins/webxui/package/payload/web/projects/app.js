@@ -2083,6 +2083,8 @@ async function newProject() {
     defaults.frontend || frontends.find((template) => template.default)?.id || frontends[0].id;
   const defaultBackend =
     defaults.backend || backends.find((template) => template.default)?.id || backends[0].id;
+  const defaultWorkspace =
+    typeof catalog?.default_workspace === "string" ? catalog.default_workspace.trim() : "";
   const values = await formDialog({
     title: "新建项目",
     submit: "创建",
@@ -2130,7 +2132,7 @@ async function newProject() {
         name: "workspace",
         label: "工作区绝对路径（仅复杂项目需要）",
         value: "",
-        placeholder: "D:\\work\\my-app",
+        placeholder: defaultWorkspace || "D:\\work\\my-app",
         required: false,
         maxlength: 400,
         showIf: (values) => values.kind === "complex",
@@ -2148,18 +2150,16 @@ async function newProject() {
   setBusy(true);
   try {
     if (values.kind === "complex") {
-      const workspace = values.workspace.trim();
-      if (workspace === "") {
-        throw new Error("复杂项目需要工作区绝对路径");
-      }
-      const created = await invoke("wb_project_create", {
-        workspace,
+      const workspace = (values.workspace || "").trim();
+      const request = {
         title: values.name,
         kind: "complex",
         frontend: values.frontend,
         backend: values.backend,
         headless: values.headless === true,
-      });
+      };
+      if (workspace !== "") request.workspace = workspace;
+      const created = await invoke("wb_project_create", request);
       await loadFiles();
       await selectComplex(created.project.id, "requirement");
       return;
