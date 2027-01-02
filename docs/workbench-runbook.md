@@ -1536,3 +1536,11 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 验证：宿主全量 **2283 passed / 0 failed**；hook 专项 **15 passed**，含 `a_failing_hook_keeps_full_stderr_in_log_but_detail_is_bounded`（完整 stderr 落盘、detail 不含前部大日志、同域成功清理）与 `a_capture_can_read_only_the_tail`。Agent 全量 **269 passed / 0 failed**；新增 `failed_attempt_retry_uses_hidden_failure_context_not_retry_last_step`、`failure_context_tests` 两项，更新 `interrupted_answer_attempt_retries_last_step_without_new_user_message`。既有 session_addressing 两例在并行负载下偶发超时/竞态，单独复跑与随后全量通过，与本票无交集。
 - 部署：宿主 **0.2.24**（release 二进制 sha256 `0D9955BA…`，5 个入口一致，PID 22256）；Agent **0.41.160**（SPK sha256 `7c40f638…`，安装 `agent.exe` 与构建产物 hash 一致，PID 8364）。WebXUI 保持 **0.3.226**（无需改动，恢复描述直接显示宿主带回的 stderr 尾部）。部署前已确认无活跃 flow run、无运行中 Agent 会话。
 - 边界：旧版本产生的 `template-hooks.log` 历史内容只能按既有轮转清理，不能追溯删除；新版本起完整失败日志按上述调用域保存并清理。Flow 的 journal/Attempt 仍只保存有界 detail（没有新增结构化 log_ref），本次不改变 `RunError` JSON 结构。
+
+## 172. 移除 Agent 顶栏的 WebXUI 专属 Flow 待办图标（#323，ADR-0224，2027-01-03）
+
+- 背景：`managed_open_todo` 在 `view.managed && activeTab === main` 时对所有 flow 托管会话显示，点击会请求 WebXUI UI token 并打开 WebXUI `workbench.html?todo=1`。该入口是 WebXUI 专属功能，却挂在通用 Agent 顶栏，导致 Agent 与 WebXUI 的 preset/URL 隐式耦合；用户明确要求直接去掉，而不是按 preset 过滤。
+- 移除：删除 `index.html` 的 `managed_open_todo` 按钮；`agent.js` 删除 inbox 配置、可见性控制、点击处理和 `openFlowRequestsTodo` 导入；`agent-managed-session.js` 删除 `flowRequestsTodoUrl` / `openFlowRequestsTodo`，只保留通用 `managedSessionInfo`；`agent-icons.js` 删除 `inbox` 图标；会话内 Flow 审批/问题面板提示改为到 WebXUI 工作台处理 G1–G4/恢复。
+- 保留：`managedSessionInfo`、`managedWorkUnitId`、会话内审批/问题 `flowRequestsPanel`、托管会话直接对话/steer 不变；Agent 不再请求 WebXUI token、不读取 WebXUI preset、不依赖项目文件。
+- 验证：Agent Rust 全量 **269 passed / 0 failed**；`managed-session.test.mjs` 通过（只验证托管判定）；`flow-requests.test.mjs` 通过；`ui-dom.test.mjs` 的托管直接交互/审批面板用例通过（后续既有 `runstate` 用例仍为基线失败）；`node --check` 通过。静态断言确认 `index.html`/Agent 源码无 `managed_open_todo`、`openFlowRequestsTodo`、`flowRequestsTodoUrl`、`plugin-ui/webxui`。
+- 部署：Agent **0.41.161** SPK 12,660,736 B，sha256 `ab19da2f…`；安装 `agent.exe` 与构建产物 hash 一致，PID 19736 running；安装目录 `index.html` 无 `managed_open_todo`、`agent.js` 无 `openFlowRequestsTodo` 且与源码 hash 一致。worktree 与分支已清理。
