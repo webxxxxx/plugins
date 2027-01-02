@@ -6,6 +6,7 @@
     "round_interval_ms": 1200
   },
   "workbench": {
-    "serial_development": false
+    "serial_development": false,
+    "default_workspace": ""
   }
 }

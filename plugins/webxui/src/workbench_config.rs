@@ -40,6 +40,8 @@ pub(crate) fn resolve_config_path(
 pub struct WorkbenchConfig {
     /// 显式按票调用 `wb_flow_worktree_prepare scope=tickets` 时共享 worktree；delivery flow 固定 scope=effort。
     pub serial_development: bool,
+    /// 新建项目未填写 workspace 时使用的默认根目录；None 表示未配置。
+    pub default_workspace: Option<PathBuf>,
 }
 
 impl WorkbenchConfig {
@@ -69,6 +71,13 @@ impl WorkbenchConfig {
                     };
                     config.serial_development = enabled;
                 }
+                "default_workspace" => {
+                    let Some(root) = value.as_str() else {
+                        return Err("workbench.default_workspace 必须是字符串".to_string());
+                    };
+                    let root = root.trim();
+                    config.default_workspace = (!root.is_empty()).then(|| PathBuf::from(root));
+                }
                 // 旧 agent.chat pipeline 的步数上限已退役；忽略该键，保留其余配置并避免已有配置校验失败。
                 "max_model_steps" => {}
                 _ => return Err(format!("未知 workbench 配置项：{key}")),
@@ -94,9 +103,15 @@ impl WorkbenchConfig {
     }
 
     pub fn summary(&self) -> String {
+        let default_workspace = self
+            .default_workspace
+            .as_deref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "<unset>".to_string());
         format!(
-            "workbench.serial_development={}",
-            if self.serial_development { "true" } else { "false" }
+            "workbench.serial_development={} workbench.default_workspace={}",
+            if self.serial_development { "true" } else { "false" },
+            default_workspace
         )
     }
 }
@@ -111,6 +126,7 @@ mod tests {
         let template = include_str!("../package/config/config.json");
         let config = WorkbenchConfig::parse(template).expect("template");
         assert!(!config.serial_development);
+        assert_eq!(config.default_workspace, None);
         assert_eq!(
             WorkbenchConfig::parse(r#"{"refine":{"max_rounds":3}}"#).expect("refine only"),
             WorkbenchConfig::default()
@@ -130,13 +146,43 @@ mod tests {
         assert!(enabled.serial_development);
         assert_eq!(
             enabled.summary(),
-            "workbench.serial_development=true"
+            "workbench.serial_development=true workbench.default_workspace=<unset>"
         );
         let disabled =
             WorkbenchConfig::parse(r#"{"workbench":{"serial_development":false}}"#)
                 .expect("serial disabled");
         assert!(!disabled.serial_development);
-        assert_eq!(disabled.summary(), "workbench.serial_development=false");
+        assert_eq!(
+            disabled.summary(),
+            "workbench.serial_development=false workbench.default_workspace=<unset>"
+        );
+    }
+
+    #[test]
+    fn accepts_default_workspace_and_treats_blank_as_unset() {
+        let config = WorkbenchConfig::parse(
+            r#"{"workbench":{"default_workspace":"  D:\\work\\projects  "}}"#,
+        )
+        .expect("default workspace");
+        assert_eq!(
+            config.default_workspace,
+            Some(PathBuf::from(r"D:\work\projects"))
+        );
+        assert!(config
+            .summary()
+            .ends_with(r"workbench.default_workspace=D:\work\projects"));
+        for blank in [
+            r#"{"workbench":{"default_workspace":""}}"#,
+            r#"{"workbench":{"default_workspace":"   "}}"#,
+        ] {
+            assert_eq!(
+                WorkbenchConfig::parse(blank).expect("blank").default_workspace,
+                None
+            );
+        }
+        assert!(WorkbenchConfig::parse(r#"{"workbench":{"default_workspace":1}}"#).is_err());
+        assert!(WorkbenchConfig::parse(r#"{"workbench":{"default_workspace":null}}"#).is_err());
+        assert!(WorkbenchConfig::parse(r#"{"workbench":{"default_workspace":[]}}"#).is_err());
     }
 
     #[test]

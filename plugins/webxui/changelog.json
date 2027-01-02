@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T12:22:14Z",
+  "generated_at": "2027-01-02T13:15:52Z",
   "releases": [
+    {
+      "version": "0.3.214",
+      "released": "2027-01-02T13:15:52Z",
+      "notes": "- feat(webxui): 配置新增 workbench.default_workspace，新建项目留空工作区自动落到默认根目录\n- feat(workbench): 创建表单允许省略工作区，非空仍校验绝对路径"
+    },
     {
       "version": "0.3.213",
       "released": "2027-01-02T12:22:14Z",

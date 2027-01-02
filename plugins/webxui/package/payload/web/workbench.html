@@ -48,7 +48,7 @@
           <h2 id="wb-create-title">新建项目</h2>
           <form id="wb-create-form" novalidate>
             <label for="wb-workspace">工作区绝对路径</label>
-            <input id="wb-workspace" name="workspace" type="text" required autocomplete="off" placeholder="D:\work\my-app" />
+            <input id="wb-workspace" name="workspace" type="text" autocomplete="off" placeholder="留空使用默认工作区，或填写 D:\work\my-app" />
             <label for="wb-title">标题</label>
             <input id="wb-title" name="title" type="text" placeholder="我的交付项目" />
             <label for="wb-kind">类型</label>
@@ -61,6 +61,7 @@
             <label for="wb-backend">后端模板</label>
             <select id="wb-backend" name="backend"></select>
             <label class="wb-check" title="跳过原型/G2，不声明 UI 入口"><input id="wb-headless" type="checkbox" /> 无页面应用 <span class="wb-hint-tip" title="跳过原型/G2，不声明 UI 入口" aria-label="跳过原型/G2，不声明 UI 入口">?</span></label>
+            <p class="wb-hint">工作区留空时使用 WebXUI 配置中的默认工作区；未配置时简单项目使用用户目录、复杂项目需要填写。</p>
             <p class="wb-hint">简单项目可升级为复杂项目，复杂项目不能降级。</p>
             <button class="wb-btn primary" type="submit">创建项目</button>
           </form>
