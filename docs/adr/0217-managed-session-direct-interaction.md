@@ -19,7 +19,7 @@
 ## 决策
 
 1. **托管会话开放直接交互**：
-   - 去掉 `view.managed` 造成的输入、发送、工具栏、消息交互只读；banner 改为非只读说明，仍保留“打开 Flow 待办”入口用于 G1–G4 gate 与 recovery。
+   - 去掉 `view.managed` 造成的输入、发送、工具栏、消息交互只读；#313 初版保留非只读横幅，**#315 根据用户反馈移除常驻横幅**，把“打开 Flow 待办”降为顶栏仅托管主会话显示的紧凑“Flow 待办”按钮（G1–G4 gate 与 recovery 仍去 WebXUI）。
    - 公开 `chat` 不再拒绝 managed 会话；UI 的 chat/steer 请求显式携带 `session_id`。空闲时可启动普通用户回合；运行中可 `steer` 插话，普通用户回合的审批继续走现有 `approve`（托管审批不在普通审批桥中，互不影响）。
    - `cancel` 仍对 managed 会话禁用（避免把 flow Attempt 直接取消成 recovery）；Agent UI 对 managed 会话不显示停止按钮，只允许输入/插话。托管 Worker 若要启动模型回合而会话正被用户回合占用，等待会话空闲后继续；等待期间尊重 lease lost/cancel。
 
@@ -33,7 +33,7 @@
    - 面板通过 `hostRequest` 调用宿主 operator HTTP `GET /api/v1/flow/requests?work_unit_id=...&status=pending` 与 `POST /api/v1/flow/requests/answer`；提交带 `group_id`、`submission_id` 与按 request id 索引的 `answers`。字段按 request schema 的 question/approval 子集渲染并做基础校验。
    - 面板只展示 question/approval（Phase 1 排除 gate/recovery），不新增 host 能力、不改 WebXUI。
 
-4. **不产生重复推送**：flow RequestGroup 仍是唯一事实源。Agent 里回答 question/approval 后，同一个 RequestGroup 在宿主变为 resolved；WebXUI 待办列表自动不再显示 pending，历史显示其结果，不需要额外通知或镜像。G1–G4 gate 与 recovery 仍通过“打开 Flow 待办”去 WebXUI。
+4. **不产生重复推送**：flow RequestGroup 仍是唯一事实源。Agent 里回答 question/approval 后，同一个 RequestGroup 在宿主变为 resolved；WebXUI 待办列表自动不再显示 pending，历史显示其结果，不需要额外通知或镜像。G1–G4 gate 与 recovery 仍通过顶栏“Flow 待办”按钮去 WebXUI。
 
 ## 取舍
 
@@ -56,7 +56,9 @@
 - `plugins/agent/src/plugin/managed/start_wait.rs` 与 `runner.rs`：托管 Worker 启动模型回合前循环检查会话是否空闲；`managed_start_turn` 遇 `session_busy` 重试。等待期间 lease lost、心跳过期、`cancel_requested` 分别走 interrupted/cancelled 收尾，新增 `cancelled_finish`。用户长回合继续持有心跳租约，flow Attempt 不被静默取消。
 - `plugins/agent/src/plugin/approvals.rs`：去掉 managed 拒绝，普通用户回合的待审批仍进入 `ApprovalBridge`，`approve` 可用；托管 flow approval 仍由 `ManagedApprovalGate` → flow RequestGroup 处理，不进入普通审批列表。
 - Agent UI：`agent.js` 移除 `blockManagedSend`，输入/发送/工具栏/问题卡片放开，managed 不显示停止按钮；`chat` 和 `steer` payload 显式带 `session_id`；收到 `data.flow_request` 时清除乐观 running、刷新会话与面板；面板通过递归 `setTimeout` 每 2 秒刷新（不使用 `setInterval`）。`agent-flow-requests.js` 仅聚合含 approval 且所有 kind 都在 question/approval 内的组，整组排除含 gate/recovery/未知 kind 的组；按 schema 渲染 question/approval 字段，`POST /api/v1/flow/requests/answer` 提交整组 answers。`index.html` 增加 `flow_requests` 容器，`agent-flow-requests.css` 为新面板样式。
+- 后续修订（#315，2027-01-03）：用户要求去掉顶部常驻状态条；移除 `managed_banner` 的 DOM/CSS/status 显隐逻辑，`managed_open_todo` 移入 `header_actions`，仅在托管主会话显示，文案为“Flow 待办”。顶栏 `status_text` 的“Flow 托管/运行中”状态保留。ui-dom 新增断言：横幅节点不存在、按钮位于 header_actions、直接会话隐藏、托管会话可点击并打开 `workbench.html?todo=1&workspace=...`。
 - 版本：Agent 0.41.155；changelog 0.41.155；README/runbook/WebXUI README 同步。`plugins/webxui` 代码未改；同一 flow RequestGroup 在 WebXUI 侧自动变 resolved。
+- 后续修订版本：Agent **0.41.156**（与 #314/ADR-0218 同一发布一起包含 #315 的横幅移除与 `Flow 待办` 顶栏按钮；见上文 #315 实现事实）。
 
 ## 验证记录
 

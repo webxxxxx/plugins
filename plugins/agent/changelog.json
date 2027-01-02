@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "agent",
-  "generated_at": "2027-01-02T16:50:00Z",
+  "generated_at": "2027-01-02T17:10:00Z",
   "releases": [
+    {
+      "version": "0.41.156",
+      "released": "2027-01-02T17:10:00Z",
+      "notes": "- fix(agent): 托管 Attempt 记录最新 turn，中断恢复只接受最新 turn 的 final，旧 turn 的完成文本不再让多段 WorkUnit 提前完成（ADR-0218）\n- style(agent): 移除托管会话常驻状态横幅，打开 Flow 待办改为顶栏“Flow 待办”按钮（#315）"
+    },
     {
       "version": "0.41.155",
       "released": "2027-01-02T16:50:00Z",

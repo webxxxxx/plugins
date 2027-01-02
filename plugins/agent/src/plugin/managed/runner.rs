@@ -462,7 +462,7 @@ pub(crate) fn run_attempt(
                 record.state = "interrupted".to_string();
                 record.ended_at_ms = Some(now_ms());
                 record.error = Some("lease lost before finish".to_string());
-                if record.turn_id.is_none() {
+                if item.turn_id.is_some() {
                     record.turn_id = item.turn_id.clone();
                 }
             });
@@ -481,7 +481,7 @@ pub(crate) fn run_attempt(
                 if record.started_at_ms == 0 {
                     record.started_at_ms = now_ms();
                 }
-                if record.turn_id.is_none() {
+                if item.turn_id.is_some() {
                     record.turn_id = item.turn_id.clone();
                 }
             });
@@ -508,7 +508,7 @@ pub(crate) fn run_attempt(
                         record.outcome = Some(item.outcome.clone());
                         record.error = item.error_text.clone();
                         record.ended_at_ms = Some(now_ms());
-                        if record.turn_id.is_none() {
+                        if item.turn_id.is_some() {
                             record.turn_id = item.turn_id.clone();
                         }
                     });

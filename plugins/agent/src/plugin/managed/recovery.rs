@@ -7,7 +7,7 @@ use super::requests::{build_request_group, parse_pending_questions};
 use super::stage_gate::build_gate_group;
 use super::state::{ApprovalGrant, StageGate};
 use crate::plugin::*;
-use agent_core::StoredContent;
+use agent_core::{StoredContent, TurnId};
 
 pub(crate) const RECOVERY_CONTINUATION_PROMPT: &str = "上一次回合因插件/宿主重启或租约过期被中断。请先检查当前会话记录、工作区文件与 git 状态，确认哪些步骤已经完成，不要重复已经产生副作用的操作；在确认现状后继续完成工作单元任务。";
 
@@ -15,6 +15,20 @@ pub(crate) enum RecoveredTurn {
     Final { text: String },
     Partial,
     NotStarted,
+}
+
+fn record_turn_id(record: &SessionRecord) -> Option<TurnId> {
+    match record {
+        SessionRecord::Message { turn_id, .. }
+        | SessionRecord::MessageBlob { turn_id, .. }
+        | SessionRecord::Approval { turn_id, .. }
+        | SessionRecord::ToolAudit { turn_id, .. }
+        | SessionRecord::Summary { turn_id, .. }
+        | SessionRecord::Usage { turn_id, .. }
+        | SessionRecord::Error { turn_id, .. }
+        | SessionRecord::ToolResultPruned { turn_id, .. }
+        | SessionRecord::ContextMaintenance { turn_id, .. } => Some(*turn_id),
+    }
 }
 
 pub(crate) async fn inspect_interrupted_turn(
@@ -34,6 +48,13 @@ pub(crate) async fn inspect_interrupted_turn(
     let Ok(Some(records)) = plugin.store.read_recent_records(session_id, 1000).await else {
         return RecoveredTurn::Partial;
     };
+    // 托管 Attempt 可能跨多个模型 turn / segments。只有记录指向 transcript 的最新 turn
+    // 时，该 turn 的 final 才可能代表整个 WorkUnit 已完成；旧 turn 的 final 只能触发续跑。
+    if let Some(latest_turn) = records.iter().filter_map(record_turn_id).max() {
+        if latest_turn.to_string() != turn_id {
+            return RecoveredTurn::Partial;
+        }
+    }
     let mut saw_turn = false;
     let mut recovered = RecoveredTurn::Partial;
     for record in &records {

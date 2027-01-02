@@ -28,7 +28,7 @@ for (const id of [
   'session_list', 'sidebar_footer', 'sidebar_divider', 'main', 'header', 'title_col',
   'session_title', 'status_text', 'header_actions', 'compact_button', 'refresh_button',
   'header_divider', 'messages_scroll', 'messages', 'composer', 'input_row', 'prompt_input',
-  'send_button', 'managed_banner', 'managed_open_todo', 'flow_requests',
+  'send_button', 'managed_open_todo', 'flow_requests',
 ]) {
   assert.ok(homeHtml.includes(`data-agent-id="${id}"`), `index.html 缺少首页钩子 ${id}`);
 }
@@ -857,6 +857,7 @@ await runCheck(
   `setTimeout(async () => {
     const body = document.body;
     const banner = document.querySelector('[data-agent-id="managed_banner"]');
+    const todo = document.querySelector('[data-agent-id="managed_open_todo"]');
     const input = document.querySelector('[data-agent-id="prompt_input"] textarea');
     const send = document.querySelector('[data-agent-id="send_button"]');
     if (input) {
@@ -875,8 +876,10 @@ await runCheck(
     const statusText =
       document.querySelector('[data-agent-id="status_text"]')?.textContent ?? '';
     const flowPanel = document.querySelector('[data-agent-id="flow_requests"]');
-    const managed = Boolean(banner) &&
-        !banner.hidden &&
+    const managed = !banner &&
+        Boolean(todo) &&
+        !todo.hidden &&
+        Boolean(todo.closest('[data-agent-id="header_actions"]')) &&
         input?.disabled === false &&
         send?.disabled === false &&
         question &&
@@ -904,6 +907,17 @@ await runCheck(
   5000,
 );
 console.log('ui-dom managed session direct interaction test passed');
+
+await runCheck(
+  browser,
+  makeStub({ state: stateBase }),
+  `setTimeout(() => {
+    const todo = document.querySelector('[data-agent-id="managed_open_todo"]');
+    document.body.dataset.todohidden = String(Boolean(todo) && todo.hidden);
+  }, 800);`,
+  { todohidden: 'true' },
+);
+console.log('ui-dom managed todo button hidden for direct session test passed');
 
 const stateManagedApproval = { ...stateManaged, running: false };
 const flowApprovalRows = [

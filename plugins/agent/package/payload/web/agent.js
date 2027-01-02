@@ -2810,8 +2810,8 @@ function updateChrome() {
   if (readonlyActive || createSessionView) hideSlashMenu();
   if (compact) compact.disabled = view.running || readonlyActive || createSessionView;
   if (newSession) newSession.disabled = false;
-  const managedBanner = byId('managed_banner');
-  if (managedBanner) managedBanner.hidden = !view.managed || view.activeTab !== 'main';
+  const managedTodo = byId('managed_open_todo');
+  if (managedTodo) managedTodo.hidden = !view.managed || view.activeTab !== 'main';
   flowRequestsPanel?.setContext(view.managedWorkUnitId, view.activeTab === 'main');
   updateHeaderControls();
   panelHost.setRegions(ensurePanelRegions());
