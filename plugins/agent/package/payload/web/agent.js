@@ -8002,7 +8002,7 @@ function setupToolbarIcons() {
   configure('send_button', 'send', '发送', true);
   configure('compact_button', 'compact', '压缩上下文');
   configure('refresh_button', 'refresh', '刷新');
-  configure('managed_open_todo', 'taskList', '打开 Flow 待办（G1–G4 门禁与 recovery）');
+  configure('managed_open_todo', 'inbox', '打开 Flow 待办（G1–G4 门禁与 recovery）');
   const input = promptInput();
   if (input) input.title = '输入指令，Enter 发送，Shift+Enter 换行';
   ensureComposerToolbar();
