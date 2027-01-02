@@ -943,13 +943,13 @@ function renderWorkItemList() {
         if (result.started === false) {
           const message =
             result.reason === "active_run"
-              ? "该缺陷的实施流程已在运行"
+              ? "该缺陷的分诊/实施流程已在运行"
               : result.reason === "active_delivery_run"
                 ? "项目有全链路流程在运行，先完成或等待"
                 : "项目已有其他缺陷在实施";
           showToast(message, { type: "info" });
         } else {
-          showToast("已启动缺陷实施流程", { type: "success" });
+          showToast("已启动缺陷分诊，通过后自动实施", { type: "success" });
         }
       });
     },

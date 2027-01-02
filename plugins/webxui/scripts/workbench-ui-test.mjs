@@ -1113,7 +1113,10 @@ test("mobile workbench lists become cards, comments expand and phase tabs split 
   assert.match(workitems, /statusCell\.dataset\.label = "状态"/);
   assert.match(workitems, /item\.kind === "bug" && item\.status !== "done"/);
   assert.match(workitems, /onImplementBug\?\.\(item\)/);
-  assert.match(workitems, /item\.bugfix_active \? "实施中" : "实施"/);
+  assert.match(workitems, /triage: "分诊中"/);
+  assert.match(workitems, /item\.bugfix_stage === "triage"/);
+  assert.match(workitems, /const activeLabel = triageActive \? "分诊中" : "实施中"/);
+  assert.match(workitems, /implement\.textContent = item\.bugfix_active \? activeLabel : "实施"/);
   const prototype = read("workbench-prototype.mjs");
   assert.match(prototype, /nameCell\.dataset\.label = "页面名"/);
   assert.doesNotMatch(prototype, /statusCell\.dataset\.label = "状态"/);
@@ -1122,6 +1125,7 @@ test("mobile workbench lists become cards, comments expand and phase tabs split 
   assert.match(app, /status\.dataset\.label = "状态"/);
   assert.match(app, /wb_bugfix_start/);
   assert.match(app, /onImplementBug/);
+  assert.match(app, /已启动缺陷分诊/);
 });
 
 test("todo drawer expands to the full viewport and keeps its existing controls", () => {

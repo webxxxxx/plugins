@@ -1380,3 +1380,15 @@ Edge 路径默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`
 - 部署（2027-01-02）：WebXUI 0.3.212 SPK 构建、安装并启动成功（`plugin list` running）。安装后的二进制、`workbench.js`、`workbench-workitems.mjs`、`workbench-flows/workbench.bugfix.json` 与分支源码 SHA-256 一致；安装 manifest 版本 0.3.212 且含 `wb_bugfix_start`；`flow.exe show webxui.workbench.bugfix` 已注册。
 - 真实宿主页面：用真实 ui-token 打开 DeckCraft 开发页，缺陷 #9 行显示“实施中”，操作列是禁用的“实施中”按钮，无控制台异常（截图 `target/verify-301/deckcraft-bug-row.png`）。宿主存在真实活跃 run `run-1798891945713-4`（flow `webxui.workbench.bugfix`，12:12:25Z 创建，parked at `dev`，`dev` state=started，无 pending flow request）。该 run 在本次只读页面验证加载前已存在；脚本没有点击或取消它。入口启动与活跃态投影已在真实宿主验证；该 run 的完整修复/集成结果由用户继续观察，不作为本功能票的完成条件。
 - `agent.managed_status` 进一步显示 `wu-run-1798891945713-4:dev:1` 的受管会话 `session-1798891947967130001` status=active，Agent 正在实际执行；本功能票不取消该 run。
+
+## 156. 缺陷实施前轻型 triage（#303，ADR-0207）
+
+- 背景：用户要求 bugfix 先 triage，且要轻型；#301 的直接 bugfix flow 从 worktree 直接进 dev。#9 在加入 triage 前已由 `run-1798891945713-4` 成功修复并关闭，本票不回溯。
+- 实现：`webxui.workbench.bugfix` 增加 `triage_prompt`（新公共提示词 `delivery-triage`）、`triage`（主工作区、stage=triage、max_model_steps=32、无 gate 的 managed_turn）、`triage_commit`（wb_flow_main_commit）、`triage_check`（wb_flow_delivery_check stage=triage）；通过后才创建 worktree/进入 dev。`triage_check` 要求票未 done、已移除 `needs-triage`、已添加 `ready-for-agent`。
+- 提示词：信息足够时用 `deck_issue_patch` 更新本票标签并写分诊结论，不改代码/不关票；信息不足时保留 `needs-triage` 并用 question 提问；不启动/取消 flow。`stage=triage` 不在 question 自动回答阶段，缺口必须人工回答。
+- 入口/UI：`wb_bugfix_start` 不检查关联需求完成；仍保留 blocked_by、活跃 delivery/bugfix run 保护。`wb_tickets_list` 增加 `bugfix_stage`（来自 run 的 `parked_node`）；缺陷行活跃 triage 显示“分诊中”、活跃 dev 显示“实施中”，按钮在活跃态禁用；成功 toast 为“已启动缺陷分诊，通过后自动实施”。
+- 模板/版本：`delivery-triage` 加入 common prompt 必需列表（6 个），`tools/cli` 模板必须列表/校验/测试同步；WebXUI 版本 0.3.213，README、REFERENCE、ADR-0206 后续修订同步。
+- 验证（分支 `feat/303`，2027-01-02）：WebXUI Rust 全量 **216 passed / 0 failed**；plugin-tools lib **48 passed**；工作台 UI **52 passed**；`node --check`、manifest/changelog/flow JSON、`flow.exe validate`、`git diff --check` 通过。plugin-tools 两个 nested worktree Cargo 集成用例仍为 ADR-0190/#283 记录的既有环境限制失败。
+- 部署：WebXUI 0.3.213 构建、安装并启动（running）；安装后的二进制、`workbench.js`、`workbench-workitems.mjs`、`workbench.bugfix.json` 与构建/源码 SHA-256 一致；安装 manifest 版本 0.3.213；flow 含 triage 节点；真实宿主 `wb_prompt_render delivery-triage` 渲染成功、无未替换变量。
+- 真实宿主（临时项目 `verify303proj`）：创建信息明显不足的 bug #1 “verify303 软件打开后不能用”，页面点击“实施”后 before/after 截图显示“实施”→“分诊中”（按钮禁用、toast 出现，无 console error）。flow run `run-1798892992183-5` 停在 `parked_node=triage`：`triage_prompt` succeeded、`triage` state=started，`worktree`/`dev` 未创建；pending 是 triage 的工具审批而不是问题，因此本 run 尚未走到问题/ready 标签结论。标签门与自动继续 dev 由 Rust 测试覆盖。
+- 清理：临时 run 已 cancel（cancelled）；临时项目从 WebXUI/Agent 注册表删除、workspace 移走、无 pending flow request。截图保留 `target/verify-303/before.png`、`after.png` 作为证据。真实 #9 已完成，不受影响。
