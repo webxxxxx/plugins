@@ -2622,17 +2622,26 @@ async function renameComplexProject(project) {
 async function deleteComplexProject(project) {
   const ok = await confirmDialog({
     title: "删除项目",
-    text: `删除项目登记「${project.title || project.id}」？工作区文件、deck 历史、Agent 会话与 flow run 都会保留，不会级联删除。`,
+    text: `删除项目登记「${project.title || project.id}」？工作区文件、Agent 会话、deck 历史与 flow run 都会保留；Agent 中对应的项目登记会一并移除，不会删除会话和 .scratch。`,
   });
   if (!ok) return;
   setBusy(true);
   try {
-    await invoke("wb_project_delete", { project_id: project.id });
+    const deleted = await invoke("wb_project_delete", { project_id: project.id });
     if (state.selected?.fileId === project.id) state.selected = null;
     state.expanded.delete(project.id);
     state.resources.delete(project.id);
     await refresh();
-    toast("已删除项目登记（工作区文件与 Agent/flow 会话保留）", "success");
+    const cleanup = deleted?.agent_cleanup;
+    const errors = Array.isArray(cleanup?.errors) ? cleanup.errors : [];
+    const removed = Array.isArray(cleanup?.removed) ? cleanup.removed : [];
+    if (errors.length > 0) {
+      toast(`已删除项目登记，但 Agent 项目登记清理失败：${errors[0]}`);
+    } else if (removed.length > 0) {
+      toast("已删除项目登记，并移除 Agent 中对应的项目登记（工作区文件、会话与 flow run 保留）", "success");
+    } else {
+      toast("已删除项目登记（未发现对应的 Agent 项目登记；工作区文件、会话与 flow run 保留）", "success");
+    }
   } catch (error) {
     fail(error);
   } finally {
