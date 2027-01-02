@@ -111,7 +111,7 @@ function renderReadOnlySelection(request) {
     }
   }
   if (Object.keys(answers).length === 0 || (!renderedOptions && !renderedText)) {
-    wrap.append(el("p", "wb-meta", "（无答案）"));
+    wrap.append(el("p", "wb-meta", `（未提交答案 · ${requestOutcomeLabel(request)}）`));
   }
   return wrap;
 }
@@ -170,7 +170,9 @@ function renderRequestItem(detail, request, position = null) {
 
 function readOnlyAnswerText(request) {
   const answer = request.answer;
-  if (answer === undefined || answer === null || answer === "") return "（无答案）";
+  if (answer === undefined || answer === null || answer === "") {
+    return `（未提交答案 · ${requestOutcomeLabel(request)}）`;
+  }
   if (isApprovalRequest(request)) {
     return formatApprovalAnswer(answer, { includeDecision: false });
   }
@@ -302,7 +304,24 @@ function renderDetail(detail, group) {
     const actions = renderGroupActions(detail, group);
     wrap.append(actions);
   } else {
-    wrap.append(el("p", "wb-request-readonly-hint", "该请求组已处理或已关闭，以下为 flow 投影的答案，只读。"));
+    const hasAnyAnswer = group.requests.some((request) => {
+      const value = request.answer;
+      return (
+        value !== undefined &&
+        value !== null &&
+        value !== "" &&
+        !(typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0)
+      );
+    });
+    wrap.append(
+      el(
+        "p",
+        "wb-request-readonly-hint",
+        hasAnyAnswer
+          ? "该请求组已处理或已关闭，以下为 flow 投影的答案，只读。"
+          : `该请求组已结束且未提交答案（${group.outcomeLabel || group.stateLabel}）；以下为只读记录。`,
+      ),
+    );
     const multiple = group.requests.length > 1;
     for (const request of group.requests) {
       wrap.append(renderReadOnlyItem(request, { showTitle: multiple, showStatus: multiple }));
@@ -332,20 +351,17 @@ function renderGroupCard(controller, group) {
   titleRow.append(el("h4", "wb-request-title", group.title));
   titleRow.append(badge(requestKindLabel({ kind: group.kind })));
   if (controller.state.mode === "history") {
-    const outcome = group.outcomeLabel;
-    const variant =
-      outcome === "已通过"
-        ? "done"
-        : outcome === "已拒绝"
-          ? "danger"
-          : outcome === "部分通过"
-            ? "warning"
-            : group.state === "resolved"
-              ? "done"
-              : "skipped";
-    titleRow.append(
-      badge(outcome || group.stateLabel, variant),
-    );
+    const outcome = group.outcomeLabel || group.stateLabel;
+    const variant = ["已通过", "已批准", "已回答", "已重试", "已标记成功", "已处理"].includes(
+      outcome,
+    )
+      ? "done"
+      : ["已拒绝", "已标记失败"].includes(outcome)
+        ? "danger"
+        : ["已返工", "部分通过", "部分批准", "部分已处理"].includes(outcome)
+          ? "warning"
+          : "skipped";
+    titleRow.append(badge(outcome, variant));
   }
   main.append(titleRow);
   const deadline = deadlineInfo(group.deadlineMs);

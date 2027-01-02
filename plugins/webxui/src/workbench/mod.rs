@@ -77,6 +77,36 @@ fn ensure_no_active_project_runs(host: &dyn FlowHost, project_id: &str) -> Resul
     Ok(())
 }
 
+/// 返回项目关联的 delivery/bugfix 全部 run_id（含历史状态），供 Flow 请求按项目过滤。
+fn flow_request_scope(
+    host: &dyn FlowHost,
+    paths: &crate::components::Paths,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    let project_id = require_string(object, "project_id")?;
+    store::project(paths, project_id)?;
+    let mut run_ids: Vec<String> = Vec::new();
+    for flow in [delivery::DELIVERY_FLOW_ID, bugfix::BUGFIX_FLOW_ID] {
+        for run in flows::all_runs_for_project(host, flow, project_id)? {
+            let Some(run_id) = run
+                .get("run_id")
+                .or_else(|| run.get("id"))
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+            else {
+                continue;
+            };
+            if !run_ids.iter().any(|existing| existing == run_id) {
+                run_ids.push(run_id.to_string());
+            }
+        }
+    }
+    Ok(json!({ "run_ids": run_ids }))
+}
+
 /// `wb_*` 能力入口：所有能力参数必须是对象；返回 JSON 值或可读错误。
 pub fn call(
     workbench: &Workbench,
@@ -159,6 +189,7 @@ pub fn call(
             Ok(deleted)
         }
         "wb_project_export" => store::export_project(paths, arguments),
+        "wb_flow_request_scope" => flow_request_scope(host, paths, arguments),
         "wb_requirements_list" => requirements::list(workbench, host, arguments),
         "wb_requirements_get" => requirements::get(workbench, host, arguments),
         "wb_requirements_create" => requirements::create(workbench, host, arguments),
@@ -411,6 +442,7 @@ pub const CAPABILITIES: &[&str] = &[
     "wb_project_rename",
     "wb_project_delete",
     "wb_project_export",
+    "wb_flow_request_scope",
     "wb_requirements_list",
     "wb_requirements_get",
     "wb_requirements_create",

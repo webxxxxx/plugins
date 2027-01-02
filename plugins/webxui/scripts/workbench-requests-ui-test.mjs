@@ -664,15 +664,15 @@ test("approval history labels distinguish approve, deny and mixed groups", () =>
     group_state: "resolved",
     answer: { decision: "deny", note: "不要执行" },
   });
-  assert.equal(requestOutcomeLabel(approved), "已通过");
+  assert.equal(requestOutcomeLabel(approved), "已批准");
   assert.equal(requestOutcomeLabel(denied), "已拒绝");
-  assert.equal(groupOutcomeLabel([approved]), "已通过");
+  assert.equal(groupOutcomeLabel([approved]), "已批准");
   assert.equal(groupOutcomeLabel([denied]), "已拒绝");
-  assert.equal(groupOutcomeLabel([approved, denied]), "部分通过");
-  assert.equal(groupOutcomeLabel([question({ status: "resolved" })]), "");
-  assert.equal(groupOutcomeLabel([approved, question({ status: "resolved" })]), "");
+  assert.equal(groupOutcomeLabel([approved, denied]), "部分批准");
+  assert.equal(groupOutcomeLabel([question({ status: "resolved" })]), "已处理");
+  assert.equal(groupOutcomeLabel([approved, question({ status: "resolved" })]), "部分已处理");
   const grouped = groupRequests([approved, denied]);
-  assert.equal(grouped[0].outcomeLabel, "部分通过");
+  assert.equal(grouped[0].outcomeLabel, "部分批准");
   assert.match(formatApprovalAnswer(approved.answer), /决定：通过/);
   assert.match(formatApprovalAnswer(approved.answer), /记住本工作单元授权：是/);
   assert.match(formatApprovalAnswer(approved.answer), /备注：可以执行/);
@@ -699,12 +699,80 @@ test("approval history labels distinguish approve, deny and mixed groups", () =>
   );
 });
 
-async function makeController(host) {
+test("history outcome labels distinguish gate, recovery, question and cancelled states", () => {
+  assert.equal(
+    requestOutcomeLabel(
+      question({
+        kind: "gate",
+        status: "resolved",
+        state: "resolved",
+        group_state: "resolved",
+        answer: { decision: "rework", feedback: "再改" },
+      }),
+    ),
+    "已返工",
+  );
+  assert.equal(
+    requestOutcomeLabel(
+      recovery({
+        status: "resolved",
+        state: "resolved",
+        group_state: "resolved",
+        answer: { command: "retry" },
+      }),
+    ),
+    "已重试",
+  );
+  assert.equal(
+    requestOutcomeLabel(
+      recovery({
+        status: "resolved",
+        state: "resolved",
+        group_state: "resolved",
+        answer: { command: "mark_success", output: null },
+      }),
+    ),
+    "已标记成功",
+  );
+  assert.equal(
+    requestOutcomeLabel(
+      question({
+        status: "resolved",
+        state: "resolved",
+        group_state: "resolved",
+        answer: { selected: ["a"] },
+      }),
+    ),
+    "已回答",
+  );
+  const cancelled = approval({
+    status: "cancelled",
+    state: "cancelled",
+    group_state: "closed",
+    answer: null,
+  });
+  assert.equal(requestOutcomeLabel(cancelled), "已取消");
+  assert.equal(groupOutcomeLabel([cancelled]), "已取消");
+  assert.equal(
+    requestOutcomeLabel(
+      approval({ status: "resolved", state: "resolved", group_state: "resolved", answer: { decision: "skip" } }),
+    ),
+    "已跳过",
+  );
+  const answeredQuestions = [
+    question({ id: "q-a", status: "resolved", state: "resolved", group_state: "resolved", answer: { selected: ["a"] } }),
+    question({ id: "q-b", status: "resolved", state: "resolved", group_state: "resolved", answer: { selected: ["b"] } }),
+  ];
+  assert.equal(groupOutcomeLabel(answeredQuestions), "已回答");
+});
+
+async function makeController(host, options = {}) {
   const controller = createFlowRequestsController({
     request: (path, init) => host.request(path, init),
     newSubmissionId: () => "sub-test-1",
     pageSize: 2,
     maxPages: 20,
+    ...options,
   });
   return controller;
 }
@@ -944,6 +1012,57 @@ await testAsync("history loads all cursor pages and renders newest first", async
   assert.equal(controller.state.historyGroups[1].groupId, "g-cancelled");
   assert.equal(controller.state.historyHasMore, undefined);
   assert.equal(controller.loadMoreHistory, undefined);
+});
+
+await testAsync("controller filters pending and history by resolved run scope", async () => {
+  const host = new FakeHost([
+    question({ id: "q-p1", group_id: "g-p1", run_id: "run-p1", run: "run-p1" }),
+    question({ id: "q-old", group_id: "g-old", run_id: "run-old", run: "run-old" }),
+    question({
+      id: "q-p1-old",
+      group_id: "g-p1-old",
+      run_id: "run-p1",
+      run: "run-p1",
+      status: "resolved",
+      state: "resolved",
+      group_state: "resolved",
+      answer: { selected: ["a"] },
+    }),
+    question({
+      id: "q-other-old",
+      group_id: "g-other-old",
+      run_id: "run-other",
+      run: "run-other",
+      status: "resolved",
+      state: "resolved",
+      group_state: "resolved",
+    }),
+  ]);
+  let scope = ["run-p1"];
+  const controller = await makeController(host, { resolveRunScope: async () => scope });
+  await controller.refreshPending();
+  assert.deepEqual(
+    controller.state.pendingGroups.map((group) => group.groupId),
+    ["g-p1"],
+  );
+  await controller.refreshHistory();
+  assert.deepEqual(
+    controller.state.historyGroups.map((group) => group.groupId),
+    ["g-p1-old"],
+  );
+  scope = ["run-other"];
+  await controller.refreshPending({ silent: true });
+  assert.equal(controller.state.pendingGroups.length, 0);
+  await controller.refreshHistory({ silent: true });
+  assert.deepEqual(
+    controller.state.historyGroups.map((group) => group.groupId),
+    ["g-other-old"],
+  );
+  scope = null;
+  await controller.refreshPending({ silent: true });
+  assert.equal(controller.state.pendingGroups.length, 2);
+  await controller.refreshHistory({ silent: true });
+  assert.equal(controller.state.historyGroups.length, 2);
 });
 
 console.log(`\n${passed} passed`);

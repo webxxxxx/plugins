@@ -115,6 +115,7 @@ const CAPABILITIES: &[&str] = &[
     "wb_project_rename",
     "wb_project_delete",
     "wb_project_export",
+    "wb_flow_request_scope",
     "wb_requirements_list",
     "wb_requirements_get",
     "wb_requirements_create",

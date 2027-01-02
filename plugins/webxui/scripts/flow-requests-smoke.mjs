@@ -782,7 +782,7 @@ try {
     await evaluate(`(() => {
       const approved = [...document.querySelectorAll('.wb-flow-request')].find((card) => card.dataset.groupId === 'g-approval');
       const denied = [...document.querySelectorAll('.wb-flow-request')].find((card) => card.dataset.groupId === 'g-denied');
-      return approved?.textContent.includes('已通过') && denied?.textContent.includes('已拒绝');
+      return approved?.textContent.includes('已批准') && denied?.textContent.includes('已拒绝');
     })()`),
   );
   check(
@@ -819,11 +819,11 @@ try {
     })()`),
   );
   check(
-    "历史审批详情显示已通过与可读答案",
+    "历史审批详情显示已批准与可读答案",
     await waitFor(`(() => {
       const card = ${cardExpr("g-approval")};
       const readonly = card?.querySelector('.wb-request-readonly');
-      return card?.querySelector('.wb-request-title-row')?.textContent.includes('已通过') &&
+      return card?.querySelector('.wb-request-title-row')?.textContent.includes('已批准') &&
         readonly?.textContent.includes('记住本工作单元授权：是') &&
         !readonly?.textContent.includes('决定：通过');
     })()`),
@@ -936,9 +936,21 @@ try {
       const options = [...(card?.querySelectorAll('.wb-option-readonly') ?? [])];
       return titles.map((item) => item.textContent).join(',') === '第一问,第二问' &&
         items.length === 2 &&
-        items.every((item) => item.textContent.includes('状态：已处理') && !item.textContent.includes('· 问题')) &&
+        items.every((item) => item.textContent.includes('状态：已回答') && !item.textContent.includes('· 问题')) &&
         options.length === 4 &&
         !card?.textContent.includes('选项：');
+    })()`),
+  );
+  await openGroup("g-late");
+  check(
+    "历史取消请求显示具体状态与未提交答案",
+    await waitFor(`(() => {
+      const card = ${cardExpr("g-late")};
+      const readonly = card?.querySelector('.wb-request-readonly');
+      return card?.querySelector('.wb-request-title-row')?.textContent.includes('已取消') &&
+        readonly?.textContent.includes('未提交答案') &&
+        readonly?.textContent.includes('已取消') &&
+        !readonly?.textContent.includes('（无答案）');
     })()`),
   );
   check("无控制台异常", consoleErrors.length === 0, consoleErrors);

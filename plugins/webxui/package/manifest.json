@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "webxui",
   "name": "WebxUI",
-  "version": "0.3.218",
+  "version": "0.3.219",
   "minSvcd": "0.2.18",
   "desc": "WebXUI 标准 Svelte 工程、编辑器、全链路交付工作台、数据表与平台组件；组件可导入",
   "category": "tools",
@@ -1269,6 +1269,23 @@
       "inputSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wb_flow_request_scope",
+      "effect": "read",
+      "desc": "返回项目关联的 delivery/bugfix flow run_id 列表（含所有状态），供 Flow 请求待办/历史按当前项目过滤",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
         "additionalProperties": false
       }
     },

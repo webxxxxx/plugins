@@ -36,6 +36,7 @@ export function createFlowRequestsController({
   pageSize = 100,
   maxPages = 50,
   onChange = () => {},
+  resolveRunScope = null,
 } = {}) {
   if (typeof request !== "function") throw new Error("Flow Requests controller 需要 request 函数");
   const limit = Math.min(1000, Math.max(1, Number(pageSize) || 100));
@@ -50,6 +51,7 @@ export function createFlowRequestsController({
     pendingGroups: [],
     historyGroups: [],
     historyRows: [],
+    scopeRunIds: null,
     selectedKey: null,
     details: new Map(),
     notice: "",
@@ -60,6 +62,21 @@ export function createFlowRequestsController({
   let historyInFlight = null;
   const groupInFlight = new Map();
   let noticeTimer = null;
+
+  async function applyRunScope() {
+    if (typeof resolveRunScope !== "function") return;
+    const ids = await resolveRunScope();
+    state.scopeRunIds = Array.isArray(ids) ? new Set(ids.map(String)) : null;
+  }
+
+  function rowRunId(row) {
+    return String(row?.run_id ?? row?.run ?? "");
+  }
+
+  function inRunScope(row) {
+    const scope = state.scopeRunIds;
+    return scope === null || scope.has(rowRunId(row));
+  }
 
   function notify() {
     try {
@@ -142,7 +159,10 @@ export function createFlowRequestsController({
     }
     let changed = showLoading;
     try {
-      const rows = (await fetchAllRows({ status: "pending" })).filter(isPendingRequest);
+      await applyRunScope();
+      const rows = (await fetchAllRows({ status: "pending" })).filter(
+        (row) => isPendingRequest(row) && inRunScope(row),
+      );
       const nextGroups = groupRequests(rows);
       state.pendingGroups = nextGroups;
       state.loaded = true;
@@ -197,8 +217,9 @@ export function createFlowRequestsController({
     }
     let changed = showLoading;
     try {
+      await applyRunScope();
       const rows = (await fetchAllRows({ status: "all" })).filter(
-        (row) => !isPendingRequest(row),
+        (row) => !isPendingRequest(row) && inRunScope(row),
       );
       const seen = new Set();
       const deduped = rows.filter((row) => {

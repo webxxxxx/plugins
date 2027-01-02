@@ -1,8 +1,13 @@
 {
   "schema": 1,
   "id": "webxui",
-  "generated_at": "2027-01-02T14:23:56Z",
+  "generated_at": "2027-01-02T14:32:37Z",
   "releases": [
+    {
+      "version": "0.3.219",
+      "released": "2027-01-02T14:32:37Z",
+      "notes": "- fix(webxui): Flow 请求待办/历史按当前选中项目的 delivery/bugfix run 过滤，不再显示其它项目历史\n- feat(webxui): 历史状态按请求类型与答案显示已批准/已拒绝/已跳过/已回答/已返工/已重试/已取消等具体结果\n- fix(webxui): 无答案的已关闭请求显示“未提交答案 · 具体状态”，不再显示“（无答案）”"
+    },
     {
       "version": "0.3.218",
       "released": "2027-01-02T14:23:56Z",
