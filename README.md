@@ -10,6 +10,21 @@
   `ui = {"type": "web", "entry": "index.html"}`
 - 上游产物**不入库**：`prebuild.json` 钉死摘要，构建时按摘要校验后落位（见「构建与 prebuild」）
 
+## 启动与协议（`protocol: 3`）
+
+`package/manifest.json` 声明 `protocol: 3`，所以进程必须说协议 3 的帧：二进制
+`u32 len | u32 stream_id | payload`，stream 0 是 JSON-RPC（`svcd.ping` / `svcd.status` /
+`tools/call` / `svcd.shutdown`），stream ≥ 1 是 raw。入口因此是
+`src/main.rs` 里的 `svcd_plugin::multiplex::serve(context, DeckCraft::new(&context))`，
+`DeckCraft` 除 `Plugin` 外还实现 `multiplex::RawPlugin`（本插件不开 `/raw` 订阅，收到 raw 帧
+就把那条流干净关掉）。
+
+**不要换成 `webxui_app_runtime::serve`**（那是协议 1 的两个方向按行分帧）：宿主按 manifest 的
+`protocol` 切帧，协议对不上就永远读不到 `svcd.ping` 的回复，启动卡在
+`start timed out waiting for ready`（票 `9`「deckcraft 安装后启动失败」就是这么来的）。
+`tests/protocol_contract.rs` 直接起真二进制按协议 3 帧收发，把 manifest 的 `protocol` 与线上
+字节钉成同一个事实。
+
 ## 能力表
 
 `effect` 与 manifest 逐项一致（drift 测试盯着）；`effect: read` 的调用在会话坏掉后会在新子进程

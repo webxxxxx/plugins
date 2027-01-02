@@ -24,6 +24,7 @@ use crate::state;
 use crate::state::RecentEntry;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use svcd_plugin::multiplex::{RawPlugin, Streams};
 use svcd_plugin::CallCancel;
 use webxui_app_runtime::{Context, Plugin, Runtime, ToolOutcome};
 
@@ -620,5 +621,26 @@ impl Plugin for DeckCraft {
 
     fn status(&self) -> Option<String> {
         Some(self.bridge.describe())
+    }
+}
+
+/// 协议 3 的 raw 流（stream >= 1）：DeckCraft 不开 `/raw` 订阅，所以收到原始帧就
+/// 把那条流干净关掉（宿主会以 1000 关掉对应的 WebSocket），不静默吞掉。
+///
+/// 这一条实现是「manifest 的 `protocol: 3`」落到实处的一半：另一半是 `main.rs` 用
+/// `svcd_plugin::multiplex::serve` 收发二进制帧（`u32 len | u32 stream | payload`）。
+/// 协议 3 的插件必须实现 `RawPlugin`，否则线上就没有宿主能解析的帧 —— 宿主按协议 3
+/// 发 `svcd.ping`，插件却按行读，永远等不到换行，启动就卡在
+/// `start timed out waiting for ready`（票 `9` 的实际故障）。有 `tests/protocol_contract.rs`
+/// 盯着这两件事。
+impl RawPlugin for DeckCraft {
+    fn raw(&mut self, stream: u32, payload: &[u8], out: &Streams) {
+        eprintln!(
+            "[deckcraft] 收到 {} 字节的 raw 帧（stream {stream}）：本插件不开 /raw 订阅，关闭这条流",
+            payload.len()
+        );
+        if let Err(error) = out.close(stream) {
+            eprintln!("[deckcraft] 关闭 raw stream {stream} 失败：{error}");
+        }
     }
 }

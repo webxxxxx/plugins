@@ -272,3 +272,47 @@ python scripts/prebuild_mirror.py upload                                       #
   越界写不落盘 / `recent`）与 `self_hosted_ui`（真站引用全相对且都在树里）才会落到实跑分支上。
 - §6 的四条风险本轮同样没有新证据（Linux / macOS 归档成员路径、三个非本机平台打包、七牛真上传、
   宿主控制台里点开 WebASM 站）。
+
+## 8. 票 9「deckcraft 安装后启动失败」的修复记录
+
+**现象（宿主日志 `d:\svcd\logs\svcd.log`，2027-01-02T12:00Z 段）**：0.1.0 的 `.spk` 装好后启动，
+30 秒后 `ERROR svcd deckcraft: start timed out waiting for ready (state=Stopping pid=Some(8112)
+ping_id=1 stdin=closed frames=attached start_deadline=None)`，连续 5 次失败后插件被置为 `failed`；
+同一批日志里还有 `ERROR svcd raw plugin_eof: plugin=deckcraft stream=0 total=32 (reactor)`。
+
+**根因**：`package/manifest.json` 声明 `protocol: 3`（协议 3 的帧是二进制
+`u32 len | u32 stream_id | payload`），而 `src/main.rs` 用的是协议 1 的行式
+`webxui_app_runtime::serve`（两个方向按 `\n` 分帧）。宿主按 manifest 的 `protocol` 切帧，
+发给插件的二进制 `svcd.ping` 帧里没有换行，插件的行读取就永远阻塞 → 不回就绪探测 → 启动超时。
+旁证两条：① 安装目录里 `<plugin>/data/read` 与 `data/write` 已被创建（`DeckCraft::new` 跑完了，
+进程不是崩溃）；② 已安装的 19 个插件里只有 `deckcraft` 与 `wordcraft` 是 `protocol: 3`，也正是
+仅有的两个卡在 ready 的，其余 17 个 `protocol: 1` 的插件全部正常就绪。
+
+**修法（spec 钉住的 `protocol: 3` 不动，改实现去对齐 manifest）**：
+
+- `src/main.rs` 改用 `svcd_plugin::multiplex::serve`，收发协议 3 的二进制帧；
+- `src/plugin.rs` 为 `DeckCraft` 实现 `multiplex::RawPlugin`（本插件不开 `/raw` 订阅，收到 raw 帧就
+  `out.close(stream)`，让订阅端拿到干净的关闭）；
+- 新增 `tests/protocol_contract.rs`（5 个用例）：起 `cargo test` 编出的**真二进制**，按协议 3 帧发
+  `svcd.ping` / `tools/call ping` / 未知能力 / `svcd.shutdown`，断言 manifest 的 `protocol` 与线上
+  字节一致。修前这 5 个用例红（4 个失败：等不到帧、进程不退出），修后全绿且 0.06 s 内完成。
+
+**验证**：`cargo test` 见 §9；`cargo build --release --target x86_64-pc-windows-msvc` 通过。
+宿主侧的真实重装（重新出 `.spk` → 装 → 启动）本机没有可用的 svcd 控制台，尚未实跑：宿主日志的
+`start timed out waiting for ready` 不再出现与否，需要在有控制台的环境里装一次 0.1.1 复核。
+
+## 9. 票 9 修复后的测试结果
+
+```
+cargo test                      # 147 passed / 0 failed（142 + 新增 protocol_contract 5）
+  lib 单元                12 passed        blob_contract        13 passed
+  build_script             4 passed        capabilities_contract 20 passed
+  cli_lookup               8 passed        config_contract      10 passed
+  e2e_real_cli             6 passed（包内 CLI 未落位的跳过分支）  manifest_contract 10 passed
+  mcp_bridge              22 passed        protocol_contract     5 passed（新增，真二进制 + 协议 3 帧）
+  self_hosted_ui           5 passed（提示页分支）                state_contract   19 passed
+  wrappers_contract       13 passed
+cargo build --release --target x86_64-pc-windows-msvc        # 通过
+python -m unittest discover -s scripts/tests -p "test_*.py"  # Ran 72 tests … OK
+```
+
